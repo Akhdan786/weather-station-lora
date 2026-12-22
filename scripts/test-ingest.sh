@@ -10,7 +10,7 @@
 # Hapus data uji di SQL Editor:  delete from public.readings where node_id = 'TEST';
 set -u
 
-URL="${INGEST_URL:-https://ftwbhrkoxlhmljtyspjk.supabase.co/functions/v1/ingest}"
+URL="${INGEST_URL:-https://ftwbhrkoxlhmljtyspjk.supabase.co/functions/v1/clever-worker}"
 if [ -z "${DEVICE_TOKEN:-}" ]; then
   echo "DEVICE_TOKEN belum diatur. Jalankan dulu: export DEVICE_TOKEN='token-anda'" >&2
   exit 2

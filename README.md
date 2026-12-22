@@ -38,6 +38,11 @@ tests/                       tes otomatis (Node)
 3. **Edge Function.** Buka Edge Functions → Deploy a new function → Via Editor. Beri nama `ingest`, tempel isi
    `supabase/functions/ingest/index.ts`, lalu Deploy. Setelah itu, di Details, **matikan "Enforce JWT
    verification"** (sama dengan `verify_jwt = false`). Perangkat diautentikasi lewat header `x-device-token`.
+
+   URL fungsi mengikuti *slug* yang dibuat saat fungsi pertama kali dibuat, bukan nama tampilannya. Di proyek ini
+   slug-nya `clever-worker`, jadi URL-nya `https://ftwbhrkoxlhmljtyspjk.supabase.co/functions/v1/clever-worker`.
+   URL itu dipakai di `docs/API.md` dan sebagai bawaan skrip uji. Jika fungsi dibuat ulang dengan slug lain,
+   ganti URL di ketiga tempat tersebut.
 4. **Secret key.** Fungsi membaca kunci dari `SUPABASE_SECRET_KEYS` (entri `default`), yang disediakan Supabase
    untuk Edge Function. Pastikan proyek sudah punya secret key di Settings → API Keys. Jika kunci tidak
    tersedia, fungsi menjawab `500 server_misconfigured`.

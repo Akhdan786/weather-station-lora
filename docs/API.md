@@ -1,13 +1,14 @@
 # Kontrak API ingest (untuk tim firmware RX)
 
-Node RX (ESP32) mengirim data yang sudah tersimpan di SD card ke Edge Function Supabase `ingest`.
+Node RX (ESP32) mengirim data yang sudah tersimpan di SD card ke Edge Function Supabase `ingest`
+(slug URL-nya `clever-worker`; gunakan URL di tabel di bawah, bukan `/functions/v1/ingest`).
 Dokumen ini menjelaskan format permintaan, arti setiap jawaban, dan apa yang harus dilakukan RX.
 
 ## Ringkasan
 
 | | |
 |---|---|
-| URL | `https://ftwbhrkoxlhmljtyspjk.supabase.co/functions/v1/ingest` |
+| URL | `https://ftwbhrkoxlhmljtyspjk.supabase.co/functions/v1/clever-worker` |
 | Metode | `POST` |
 | Header wajib | `Content-Type: application/json` dan `x-device-token: <DEVICE_TOKEN>` |
 | Body | satu objek data, atau array berisi 1 sampai 50 objek data |
@@ -154,7 +155,7 @@ Contoh jawaban error:
 ```bash
 export DEVICE_TOKEN='isi-token-anda'   # jangan tulis token di file
 
-curl -i -X POST 'https://ftwbhrkoxlhmljtyspjk.supabase.co/functions/v1/ingest' \
+curl -i -X POST 'https://ftwbhrkoxlhmljtyspjk.supabase.co/functions/v1/clever-worker' \
   -H 'Content-Type: application/json' \
   -H "x-device-token: $DEVICE_TOKEN" \
   --data-binary '{"node_id":"TEST","seq":1,"measured_at":"2026-12-22T13:05:30+07:00","temp_bme":28.4,"hum_bme":78.1,"pressure_hpa":1008.6,"rain_today_mm":0,"rssi":-92,"snr":7.5}'
@@ -163,7 +164,7 @@ curl -i -X POST 'https://ftwbhrkoxlhmljtyspjk.supabase.co/functions/v1/ingest' \
 Kiriman array:
 
 ```bash
-curl -i -X POST 'https://ftwbhrkoxlhmljtyspjk.supabase.co/functions/v1/ingest' \
+curl -i -X POST 'https://ftwbhrkoxlhmljtyspjk.supabase.co/functions/v1/clever-worker' \
   -H 'Content-Type: application/json' \
   -H "x-device-token: $DEVICE_TOKEN" \
   --data-binary '[{"node_id":"TEST","seq":2,"measured_at":"2026-12-22T13:06:12+07:00","temp_bme":28.4},{"node_id":"TEST","seq":3,"measured_at":"2026-12-22T13:06:55+07:00","temp_bme":null}]'

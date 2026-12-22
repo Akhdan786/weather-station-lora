@@ -9,7 +9,7 @@
 # Hapus data uji di SQL Editor:  delete from public.readings where node_id = 'TEST';
 
 $ErrorActionPreference = 'Stop'
-$Url = if ($env:INGEST_URL) { $env:INGEST_URL } else { 'https://ftwbhrkoxlhmljtyspjk.supabase.co/functions/v1/ingest' }
+$Url = if ($env:INGEST_URL) { $env:INGEST_URL } else { 'https://ftwbhrkoxlhmljtyspjk.supabase.co/functions/v1/clever-worker' }
 $Token = $env:DEVICE_TOKEN
 if (-not $Token) {
   Write-Host 'DEVICE_TOKEN belum diatur. Jalankan dulu:  $env:DEVICE_TOKEN = ''token-anda''' -ForegroundColor Yellow
