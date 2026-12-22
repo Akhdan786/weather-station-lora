@@ -155,6 +155,7 @@
     } else if (state.status === 'empty') {
       title = 'Belum ada data dari ' + esc(cfg.NODE_ID);
       body = 'Koneksi ke Supabase berhasil, tetapi tabel readings belum berisi data untuk node ini. Halaman akan terisi otomatis setelah paket pertama masuk.';
+      actions = demoLink;
     } else if (state.error && d) {
       cls = 'is-error'; ic = 'alert'; title = 'Gagal memperbarui data (' + C.hhmm(state.errorAt) + ')';
       body = esc(state.error.message) + ' Angka di bawah dari pembaruan terakhir.';
