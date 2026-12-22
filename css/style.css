@@ -316,6 +316,7 @@ a { color: inherit; }
 .sensor-list .ic { width: 18px; height: 18px; }
 .sensor-list .ok { color: var(--ink); }
 .sensor-list .fail { color: var(--warn); }
+.sensor-list .na { color: var(--muted); }
 .sensor-list .sd { font-size: 12px; color: var(--muted); }
 .sensor-list .st { text-align: right; font-size: 12px; white-space: nowrap; }
 .sensor-list .st.fail { font-weight: 500; }

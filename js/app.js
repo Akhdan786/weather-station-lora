@@ -607,7 +607,8 @@
       const detail = s.fails
         ? 'Gagal ' + s.fails.toLocaleString('id-ID') + '\u00d7 dari ' + s.total.toLocaleString('id-ID') + ' paket (24 jam), terakhir ' + C.hhmm(s.lastFail)
         : (s.total ? 'Tidak pernah gagal dalam 24 jam' : 'Belum ada paket');
-      return '<li><span class="' + (fail ? 'fail' : 'ok') + '">' + icon(fail ? 'x' : 'check') + '</span>' +
+      const none = s.ok === null;
+      return '<li><span class="' + (fail ? 'fail' : none ? 'na' : 'ok') + '">' + icon(fail ? 'x' : none ? 'none' : 'check') + '</span>' +
         '<div><div>' + s.key + '</div><div class="sd">' + detail + '</div></div>' +
         '<span class="st ' + (fail ? 'fail' : '') + '">' + (s.ok === null ? '-' : fail ? 'Gagal terbaca' : 'Normal') + '</span></li>';
     }).join('');
