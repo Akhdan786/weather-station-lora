@@ -1,0 +1,5 @@
+# Hanya dipakai jika fungsi di-deploy dengan Supabase CLI.
+# Jika deploy lewat Dashboard: buka Edge Functions > ingest > Details,
+# lalu matikan "Enforce JWT verification" (efeknya sama).
+[functions.ingest]
+verify_jwt = false

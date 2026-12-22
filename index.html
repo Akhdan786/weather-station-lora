@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Weather Station LoRa</title>
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%231C1C1C%27 stroke-width=%271.8%27 stroke-linecap=%27round%27%3E%3Ccircle cx=%2712%27 cy=%2710%27 r=%271.8%27/%3E%3Cpath d=%27M12 12v8.5M8.2 6.4a5.4 5.4 0 0 0 0 7.2M15.8 6.4a5.4 5.4 0 0 1 0 7.2%27/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="css/style.css">
+  <script>
+    // Terapkan tema sebelum halaman digambar agar tidak berkedip.
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem('ws-theme'); } catch (e) {}
+      if (!t) t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.setAttribute('data-theme', t);
+    })();
+  </script>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="i-temp" viewBox="0 0 24 24"><path d="M14 14.8V4.5a2 2 0 0 0-4 0v10.3a4 4 0 1 0 4 0Z"/><path d="M12 17.5v-6"/></symbol>
+    <symbol id="i-rain" viewBox="0 0 24 24"><path d="M17 15.5a4.5 4.5 0 0 0-.9-8.9A6 6 0 0 0 4.6 8.9 3.5 3.5 0 0 0 6 15.5"/><path d="M8.5 18l-1 2.5M12.5 18l-1 2.5M16.5 18l-1 2.5"/></symbol>
+    <symbol id="i-radio" viewBox="0 0 24 24"><circle cx="12" cy="10" r="1.8"/><path d="M12 12v8.5M8.2 6.4a5.4 5.4 0 0 0 0 7.2M15.8 6.4a5.4 5.4 0 0 1 0 7.2M5.4 3.6a9.4 9.4 0 0 0 0 12.8M18.6 3.6a9.4 9.4 0 0 1 0 12.8"/></symbol>
+    <symbol id="i-table" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M2.5 12h2M19.5 12h2M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 13.2A8.5 8.5 0 1 1 10.8 3.5a6.6 6.6 0 0 0 9.7 9.7Z"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M7 17 17 7M9 7h8v8"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M7 7l10 10M17 9v8H9"/></symbol>
+    <symbol id="i-flat" viewBox="0 0 24 24"><path d="M5 12h14M14 8l4 4-4 4"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 4.2 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0Z"/><path d="M12 9.5v4M12 17h.01"/></symbol>
+    <symbol id="i-restart" viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5"/><path d="M3.5 3.5v5h5"/></symbol>
+    <symbol id="i-late" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.7 16a5 5 0 0 1 6.6 0"/><path d="M12 19.5h.01"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.2 2.4 2.3 4.6-4.8"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m9.2 9.2 5.6 5.6M14.8 9.2l-5.6 5.6"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/></symbol>
+    <symbol id="i-chev-l" viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></symbol>
+    <symbol id="i-chev-r" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></symbol>
+  </svg>
+
+  <div class="shell">
+    <!-- Sidebar kiri -->
+    <aside class="sidebar">
+      <div class="sidebar-inner">
+      <div class="brand">
+        <span class="brand-mark"><svg class="ic"><use href="#i-radio"/></svg></span>
+        <div class="brand-text">
+          <div class="brand-name" id="stationName">Weather Station</div>
+          <div class="brand-sub" id="stationSub">TX01</div>
+        </div>
+      </div>
+      <nav class="nav" aria-label="Bagian dasbor">
+        <div class="nav-label">Dasbor</div>
+        <a class="nav-item" href="#ringkasan" data-target="ringkasan"><svg class="ic"><use href="#i-grid"/></svg><span>Ringkasan</span></a>
+        <a class="nav-item" href="#suhu" data-target="suhu"><svg class="ic"><use href="#i-temp"/></svg><span>Suhu dan kelembapan</span></a>
+        <a class="nav-item" href="#hujan" data-target="hujan"><svg class="ic"><use href="#i-rain"/></svg><span>Hujan</span></a>
+        <a class="nav-item" href="#jaringan" data-target="jaringan"><svg class="ic"><use href="#i-radio"/></svg><span>Jaringan LoRa</span></a>
+        <a class="nav-item" href="#data" data-target="data"><svg class="ic"><use href="#i-table"/></svg><span>Data</span></a>
+      </nav>
+      </div>
+    </aside>
+
+    <!-- Kolom tengah -->
+    <div class="content">
+      <header class="topbar">
+        <div class="crumbs">
+          <span class="crumb-muted" id="crumbStation">Stasiun</span>
+          <span class="crumb-sep" aria-hidden="true">/</span>
+          <span class="crumb-current" id="crumbNode">TX01</span>
+          <span class="sim-pill" id="simPill" hidden>Data simulasi</span>
+        </div>
+        <div class="top-right">
+          <span class="recv" id="recv" aria-live="off"><span class="recv-dot" id="recvDot"></span><span id="recvText">Memuat&hellip;</span></span>
+          <button class="icon-btn" id="themeBtn" type="button" aria-label="Aktifkan mode gelap" title="Mode gelap">
+            <svg class="ic"><use href="#i-moon"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="sim-banner" id="simBanner" hidden></div>
+
+      <main class="main" id="main">
+        <section id="ringkasan" class="block">
+          <div class="section-head">
+            <h1>Ringkasan</h1>
+            <div class="seg" role="group" aria-label="Rentang waktu">
+              <button type="button" data-range="today">Hari ini</button>
+              <button type="button" data-range="24h">24 jam</button>
+              <button type="button" data-range="7d">7 hari</button>
+            </div>
+          </div>
+
+          <div class="state-msg" id="stateMsg" role="status" hidden></div>
+
+          <div class="cards" id="cards">
+            <article class="card card-blue">
+              <div class="card-label">Suhu <span class="card-src" id="tempSrc"></span></div>
+              <div class="card-row"><span class="card-value" id="tempVal">-</span><span class="card-delta" id="tempDelta"></span></div>
+              <div class="card-note" id="tempNote">Heat index -</div>
+            </article>
+            <article class="card card-lav">
+              <div class="card-label">Kelembapan <span class="card-src" id="humSrc"></span></div>
+              <div class="card-row"><span class="card-value" id="humVal">-</span><span class="card-delta" id="humDelta"></span></div>
+              <div class="card-note" id="humNote">Titik embun -</div>
+            </article>
+            <article class="card card-blue">
+              <div class="card-label">Hujan hari ini</div>
+              <div class="card-row"><span class="card-value" id="rainVal">-</span></div>
+              <div class="card-note" id="rainNote">Intensitas -</div>
+            </article>
+            <article class="card card-lav">
+              <div class="card-label">Tekanan</div>
+              <div class="card-row"><span class="card-value" id="presVal">-</span><span class="card-delta" id="presDelta"></span></div>
+              <div class="card-note" id="presNote">BME280</div>
+            </article>
+          </div>
+        </section>
+
+        <div class="row row-chart">
+          <section id="suhu" class="panel chart-panel">
+            <div class="panel-head">
+              <div class="tabs" role="tablist" aria-label="Pilih grafik">
+                <button type="button" role="tab" data-tab="temp">Suhu</button>
+                <button type="button" role="tab" data-tab="hum">Kelembapan</button>
+                <button type="button" role="tab" data-tab="pres">Tekanan</button>
+                <button type="button" role="tab" data-tab="lux">Cahaya</button>
+              </div>
+              <div class="legend" id="lineLegend"></div>
+            </div>
+            <div class="chart chart-line" id="lineChart"></div>
+            <p class="panel-foot" id="lineNote"></p>
+          </section>
+
+          <section id="jaringan" class="panel lora-panel">
+            <h2 class="panel-title">Kualitas LoRa</h2>
+            <dl class="kv" id="loraList"></dl>
+          </section>
+        </div>
+
+        <div class="row row-two">
+          <section id="hujan" class="panel">
+            <div class="panel-head">
+              <h2 class="panel-title">Hujan per jam</h2>
+              <span class="panel-meta" id="rainMeta"></span>
+            </div>
+            <div class="chart chart-bar" id="rainChart"></div>
+          </section>
+
+          <section id="paket" class="panel">
+            <div class="panel-head">
+              <h2 class="panel-title">Riwayat paket</h2>
+              <span class="panel-meta" id="ribbonMeta"></span>
+            </div>
+            <div class="ribbon-wrap" id="ribbonWrap">
+              <canvas id="ribbon" role="img" aria-label="Riwayat paket"></canvas>
+              <div class="ribbon-tip" id="ribbonTip" hidden></div>
+            </div>
+            <div class="ribbon-legend">
+              <span><i class="sw sw-ok"></i>Diterima</span>
+              <span><i class="sw sw-late"></i>Menyusul</span>
+              <span><i class="sw sw-gap"></i>Celah = paket hilang</span>
+              <span><i class="sw sw-restart"></i>TX restart</span>
+            </div>
+          </section>
+        </div>
+
+        <section id="data" class="panel table-panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">Data terbaru</h2>
+              <span class="panel-meta" id="tableMeta"></span>
+            </div>
+            <button type="button" class="btn" id="csvBtn"><svg class="ic"><use href="#i-download"/></svg><span id="csvText">Unduh CSV</span></button>
+          </div>
+          <div class="table-wrap" tabindex="0" aria-label="Tabel data, dapat digulir ke samping">
+            <table class="tbl">
+              <thead>
+                <tr>
+                  <th>Waktu ukur</th><th class="num">seq</th>
+                  <th class="num">Suhu BME</th><th class="num">Suhu DHT</th>
+                  <th class="num">RH BME</th><th class="num">RH DHT</th>
+                  <th class="num">Tekanan</th><th class="num">Cahaya</th>
+                  <th class="num">Hujan</th><th class="num">Intensitas</th>
+                  <th class="num">RSSI</th><th class="num">SNR</th><th>Catatan</th>
+                </tr>
+              </thead>
+              <tbody id="tbody"></tbody>
+            </table>
+          </div>
+          <div class="pager">
+            <button type="button" class="btn btn-ghost" id="prevPage"><svg class="ic"><use href="#i-chev-l"/></svg>Lebih baru</button>
+            <span id="pageInfo"></span>
+            <button type="button" class="btn btn-ghost" id="nextPage">Lebih lama<svg class="ic"><use href="#i-chev-r"/></svg></button>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- Panel kanan -->
+    <aside class="aside" aria-label="Peringatan, aktivitas, dan status">
+      <section class="aside-block">
+        <h2 class="aside-title">Peringatan</h2>
+        <p class="aside-sub">24 jam terakhir</p>
+        <ul class="feed" id="alertList"></ul>
+      </section>
+      <section class="aside-block">
+        <h2 class="aside-title">Aktivitas</h2>
+        <p class="aside-sub">24 jam terakhir</p>
+        <ul class="feed feed-line" id="activityList"></ul>
+      </section>
+      <section class="aside-block">
+        <h2 class="aside-title">Status</h2>
+        <dl class="status" id="statusList"></dl>
+        <ul class="sensor-list" id="sensorList"></ul>
+      </section>
+    </aside>
+  </div>
+
+  <script src="config.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5.6.0/dist/echarts.min.js" integrity="sha384-pPi0zxBAoDu6+JXW/C68UZLvBUUtU+7zonhif43rqj7pxsGyqyqzcian2Rj37Rss" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js" integrity="sha384-8iyj9fdzaHyaEbnrpV+/XO7DfQDpyCLUCXjvf8ZUSCdo2V6Tl2aFEkgp+PKsaN+p" crossorigin="anonymous"></script>
+  <script src="js/calc.js"></script>
+  <script src="js/sim.js"></script>
+  <script src="js/source.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
