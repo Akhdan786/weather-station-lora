@@ -49,14 +49,10 @@
     <aside class="sidebar">
       <div class="sidebar-inner">
       <div class="brand">
-        <span class="brand-mark"><svg class="ic"><use href="#i-radio"/></svg></span>
-        <div class="brand-text">
-          <div class="brand-name" id="stationName">Weather Station</div>
-          <div class="brand-sub" id="stationSub">TX01</div>
-        </div>
+        <div class="brand-name" id="stationName">Weather Station</div>
+        <div class="brand-sub" id="stationSub" hidden></div>
       </div>
       <nav class="nav" aria-label="Bagian dasbor">
-        <div class="nav-label">Dasbor</div>
         <a class="nav-item" href="#ringkasan" data-target="ringkasan"><svg class="ic"><use href="#i-grid"/></svg><span>Ringkasan</span></a>
         <a class="nav-item" href="#suhu" data-target="suhu"><svg class="ic"><use href="#i-temp"/></svg><span>Suhu dan kelembapan</span></a>
         <a class="nav-item" href="#hujan" data-target="hujan"><svg class="ic"><use href="#i-rain"/></svg><span>Hujan</span></a>
@@ -70,9 +66,7 @@
     <div class="content">
       <header class="topbar">
         <div class="crumbs">
-          <span class="crumb-muted" id="crumbStation">Stasiun</span>
-          <span class="crumb-sep" aria-hidden="true">/</span>
-          <span class="crumb-current" id="crumbNode">TX01</span>
+          <span class="crumb-current" id="crumbStation">Stasiun</span>
           <span class="sim-pill" id="simPill" hidden>Data simulasi</span>
         </div>
         <div class="top-right">

@@ -104,18 +104,18 @@
   function renderFrame() {
     const name = cfg.STATION_NAME || 'Weather Station';
     $('stationName').textContent = name;
-    $('stationSub').textContent = cfg.NODE_ID + ' \u00b7 LoRa 433 MHz' + (cfg.STATION_LOCATION ? ' \u00b7 ' + cfg.STATION_LOCATION : '');
+    $('stationSub').textContent = cfg.STATION_LOCATION || '';
+    $('stationSub').hidden = !cfg.STATION_LOCATION;
     $('crumbStation').textContent = cfg.STATION_LOCATION || 'Stasiun';
-    $('crumbNode').textContent = cfg.NODE_ID;
     document.title = (DEMO ? '[Simulasi] ' : '') + name;
     if (DEMO) {
       $('simPill').hidden = false;
       const b = $('simBanner');
       b.hidden = false;
-      b.innerHTML = '<strong>Data simulasi.</strong> Semua angka di halaman ini dibuat oleh browser, bukan dari stasiun. ' +
+      b.innerHTML = '<strong>Data simulasi.</strong> Angka di halaman ini dibuat browser, bukan dari stasiun. ' +
         (configEmpty
           ? 'Penyebab: SUPABASE_URL atau SUPABASE_PUBLISHABLE_KEY di config.js kosong.'
-          : 'Mode ini dibuka lewat ?demo=1. <a href="' + esc(location.pathname) + '">Tampilkan data asli</a>');
+          : '<a href="' + esc(location.pathname) + '">Tampilkan data asli</a>');
     }
     for (const b of document.querySelectorAll('.seg button')) b.setAttribute('aria-pressed', String(b.dataset.range === state.range));
     for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', String(b.dataset.tab === state.tab));
@@ -154,7 +154,7 @@
       actions = '<button type="button" class="linkish" data-act="retry">Coba lagi sekarang</button>' + demoLink;
     } else if (state.status === 'empty') {
       title = 'Belum ada data dari ' + esc(cfg.NODE_ID);
-      body = 'Koneksi ke Supabase berhasil, tetapi tabel readings belum berisi data untuk node ini. Halaman akan terisi otomatis setelah paket pertama masuk.';
+      body = 'Terhubung ke Supabase. Halaman terisi sendiri saat paket pertama masuk.';
       actions = demoLink;
     } else if (state.error && d) {
       cls = 'is-error'; ic = 'alert'; title = 'Gagal memperbarui data (' + C.hhmm(state.errorAt) + ')';
@@ -591,7 +591,7 @@
     ac.innerHTML = shown.length
       ? shown.map((a) => feedItem(ICON[a.kind], '', a.title, a.detail, C.ago(now - a.t))).join('') +
         (acts.length > shown.length ? '<li class="empty"><span class="none">dan ' + (acts.length - shown.length) + ' aktivitas lain</span></li>' : '')
-      : '<li class="empty"><span class="none">Tidak ada TX restart, data menyusul, atau jeda koneksi.</span></li>';
+      : '<li class="empty"><span class="none">Tidak ada aktivitas.</span></li>';
 
     const L = d.latest;
     st.innerHTML = [
@@ -606,10 +606,10 @@
       const fail = s.ok === false;
       const detail = s.fails
         ? 'Gagal ' + s.fails.toLocaleString('id-ID') + '\u00d7 dari ' + s.total.toLocaleString('id-ID') + ' paket (24 jam), terakhir ' + C.hhmm(s.lastFail)
-        : (s.total ? 'Tidak pernah gagal dalam 24 jam' : 'Belum ada paket');
+        : (s.total ? 'Tidak pernah gagal dalam 24 jam' : '');
       const none = s.ok === null;
       return '<li><span class="' + (fail ? 'fail' : none ? 'na' : 'ok') + '">' + icon(fail ? 'x' : none ? 'none' : 'check') + '</span>' +
-        '<div><div>' + s.key + '</div><div class="sd">' + detail + '</div></div>' +
+        '<div><div>' + s.key + '</div>' + (detail ? '<div class="sd">' + detail + '</div>' : '') + '</div>' +
         '<span class="st ' + (fail ? 'fail' : '') + '">' + (s.ok === null ? '-' : fail ? 'Gagal terbaca' : 'Normal') + '</span></li>';
     }).join('');
   }
