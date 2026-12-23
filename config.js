@@ -6,7 +6,7 @@
  * Mode simulasi juga bisa dibuka dengan menambahkan ?demo=1 di alamat halaman.
  */
 window.WS_CONFIG = {
-  STATION_NAME: 'Weather Station Kelompok B',
+  STATION_NAME: 'Weather Station',
   STATION_LOCATION: '',
   NODE_ID: 'TX01',
   SUPABASE_URL: 'https://ftwbhrkoxlhmljtyspjk.supabase.co',
