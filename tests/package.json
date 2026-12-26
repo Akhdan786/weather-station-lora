@@ -4,7 +4,7 @@
   "type": "module",
   "description": "Tes lokal saja. Website tidak memakai build step atau dependency npm.",
   "scripts": {
-    "test": "node --test calc.test.mjs ingest.test.mjs schema.test.mjs"
+    "test": "node --test calc.test.mjs device.test.mjs ingest.test.mjs schema.test.mjs"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.4"

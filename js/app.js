@@ -19,11 +19,16 @@
   const params = new URLSearchParams(location.search);
   const configEmpty = !cfg.SUPABASE_URL || !cfg.SUPABASE_PUBLISHABLE_KEY;
   const DEMO = params.get('demo') === '1' || configEmpty;
+  // ?node=TEST menampilkan node lain (misalnya data uji) tanpa mengubah halaman utama.
+  const HOME_NODE = cfg.NODE_ID;
+  const nodeParam = params.get('node');
+  if (!DEMO && nodeParam && /^[A-Za-z0-9_-]{1,32}$/.test(nodeParam)) cfg.NODE_ID = nodeParam;
+  const OTHER_NODE = cfg.NODE_ID !== HOME_NODE;
 
   const TABLE_PAGE = 20;
   const RETRY_MS = 30 * 1000;
-  const RANGE_TEXT = { today: 'hari ini', '24h': '24 jam terakhir', '7d': '7 hari terakhir' };
-  const RIBBON_COLS = 'id,node_id,seq,measured_at,received_at,rain_rate_mmh,temp_bme,hum_bme,pressure_hpa,temp_dht,hum_dht,lux';
+  const RANGE_TEXT = { today: 'Hari ini', '24h': '24 jam', '7d': '7 hari' };
+  const RIBBON_COLS = 'id,node_id,seq,measured_at,received_at,rain_rate_mmh,temp_bme,hum_bme,pressure_hpa,temp_dht,hum_dht,lux,dew_point,heat_index,rain_today_mm,rssi,snr';
 
   const state = {
     range: readPref('ws-range', ['today', '24h', '7d'], '24h'),
@@ -40,6 +45,8 @@
     timer: null,
     retryTimer: null,
     stale: false,
+    lastKey: null,          // paket terakhir yang sudah tampil, untuk animasi paket baru
+    animateChart: true,     // grafik hanya bergerak saat pertama tampil atau saat tab/rentang diganti
   };
 
   function readPref(key, allowed, dflt) {
@@ -106,33 +113,49 @@
     $('stationName').textContent = name;
     $('stationSub').textContent = cfg.STATION_LOCATION || '';
     $('stationSub').hidden = !cfg.STATION_LOCATION;
-    $('crumbStation').textContent = cfg.STATION_LOCATION || 'Stasiun';
-    document.title = (DEMO ? '[Simulasi] ' : '') + name;
-    if (DEMO) {
-      $('simPill').hidden = false;
-      const b = $('simBanner');
-      b.hidden = false;
-      b.innerHTML = '<strong>Data simulasi.</strong> Angka di halaman ini dibuat browser, bukan dari stasiun. ' +
-        (configEmpty
-          ? 'Penyebab: SUPABASE_URL atau SUPABASE_PUBLISHABLE_KEY di config.js kosong.'
-          : '<a href="' + esc(location.pathname) + '">Tampilkan data asli</a>');
+    document.title = (DEMO ? '[Simulasi] ' : OTHER_NODE ? '[' + cfg.NODE_ID + '] ' : '') + name;
+    if (DEMO || OTHER_NODE) {
+      const home = '<a href="' + esc(location.pathname) + '">Lihat data stasiun</a>';
+      $('modePill').hidden = false;
+      $('modePill').textContent = DEMO ? 'Simulasi' : cfg.NODE_ID;
+      $('modeBanner').hidden = false;
+      $('modeBanner').innerHTML = DEMO
+        ? '<strong>Data simulasi</strong>' + (configEmpty ? 'SUPABASE_URL atau SUPABASE_PUBLISHABLE_KEY di config.js kosong.' : 'Bukan dari stasiun. ' + home)
+        : '<strong>Node ' + esc(cfg.NODE_ID) + '</strong>' + home;
     }
     for (const b of document.querySelectorAll('.seg button')) b.setAttribute('aria-pressed', String(b.dataset.range === state.range));
-    for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', String(b.dataset.tab === state.tab));
+    for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-pressed', String(b.dataset.tab === state.tab));
     renderThemeBtn();
   }
 
   function renderAll() {
     const d = state.data;
+    state.stale = isStale(d);
+    $('main').classList.toggle('is-empty', !(d && d.buckets.length) && state.status !== 'loading');
     renderStateMsg();
-    renderCards(d);
+    renderNow();
+    renderDevices();
     renderLine(d);
     renderLora(d);
     renderRain(d);
     renderRibbon(d);
     renderTable(d);
-    renderAside(d);
+    state.animateChart = false;
+    announcePacket(d);
     tick();
+  }
+
+  function isStale(d) { return !!(d && d.lastRcv && Date.now() - d.lastRcv > C.STALE_MS); }
+
+  /** Bagian yang bergantung pada waktu sekarang, bukan hanya pada data. */
+  function renderNow() {
+    const d = state.data;
+    $('kondisi').classList.toggle('is-old', state.stale);
+    renderCurrent(d);
+    const list = parameters(d);
+    renderGauges(d, list);
+    renderReadings(d, list);
+    renderEvents(d);
   }
 
   /* ---------- Pesan keadaan ---------- */
@@ -140,73 +163,196 @@
   function renderStateMsg() {
     const el = $('stateMsg');
     const d = state.data;
-    let cls = '', ic = 'late', title = '', body = '', actions = '';
-    const demoLink = DEMO ? '' : '<a href="?demo=1">Buka mode simulasi</a>';
-    if (srcError) {
-      cls = 'is-error'; ic = 'alert'; title = 'Gagal terhubung';
-      body = esc(srcError.message);
-      actions = demoLink;
-    } else if (state.status === 'loading') {
-      title = DEMO ? 'Menyiapkan data simulasi\u2026' : 'Memuat data dari Supabase\u2026';
-    } else if (state.status === 'error') {
-      cls = 'is-error'; ic = 'alert'; title = 'Gagal terhubung ke Supabase';
-      body = esc(state.error.message) + ' Mencoba lagi otomatis tiap 30 detik.';
-      actions = '<button type="button" class="linkish" data-act="retry">Coba lagi sekarang</button>' + demoLink;
-    } else if (state.status === 'empty') {
-      title = 'Belum ada data dari ' + esc(cfg.NODE_ID);
-      body = 'Terhubung ke Supabase. Halaman terisi sendiri saat paket pertama masuk.';
-      actions = demoLink;
-    } else if (state.error && d) {
-      cls = 'is-error'; ic = 'alert'; title = 'Gagal memperbarui data (' + C.hhmm(state.errorAt) + ')';
-      body = esc(state.error.message) + ' Angka di bawah dari pembaruan terakhir.';
-      actions = '<button type="button" class="linkish" data-act="retry">Coba lagi sekarang</button>';
-    } else if (state.stale && d) {
-      cls = 'is-stale'; ic = 'alert'; title = 'Tidak ada data masuk sejak ' + C.hhmm(d.lastRcv);
-      body = 'Data terakhir diterima ' + C.dateTime(d.lastRcv) + '. Angka di bawah adalah nilai lama. Gangguan bisa di TX, RX, atau Wi-Fi.';
-    }
-    if (!title) { el.hidden = true; el.innerHTML = ''; return; }
-    el.hidden = false;
-    el.className = 'state-msg ' + cls;
-    el.innerHTML = icon(ic) + '<div class="msg-body"><span class="msg-title">' + title + '</span>' +
-      (body ? '<span>' + body + '</span>' : '') + (actions ? '<span class="msg-actions">' + actions + '</span>' : '') + '</div>';
+    let title = '', body = '', retry = true;
+    if (srcError) { title = 'Gagal terhubung'; body = srcError.message; retry = false; }
+    else if (state.status === 'error') { title = 'Gagal terhubung ke Supabase'; body = state.error.message + ' Dicoba ulang tiap 30 detik.'; }
+    else if (state.error && d) { title = 'Gagal memperbarui data'; body = state.error.message + ' Data terakhir dimuat ' + C.hhmm(d.now) + '.'; }
+    el.hidden = !title;
+    el.innerHTML = title ? '<strong>' + esc(title) + '</strong>' + esc(body) +
+      (retry ? '<button type="button" class="linkish" data-act="retry">Coba lagi</button>' : '') +
+      (DEMO || d ? '' : '<a href="?demo=1">Lihat data simulasi</a>') : '';
   }
 
-  /* ---------- Kartu ---------- */
+  /* ---------- Kondisi saat ini ---------- */
+
+  const setText = (id, t) => { const e = $(id); if (e.textContent !== t) e.textContent = t; };
+  const kvHtml = (rows) => rows.map(([k, v]) => '<div><dt>' + k + '</dt><dd>' + v + '</dd></div>').join('');
 
   function valueHtml(v, d, unit) {
     return C.isNum(v) ? C.fmt(v, d) + '<span class="unit">' + unit + '</span>' : '-';
   }
-  function deltaHtml(delta, d, unit) {
-    if (!C.isNum(delta)) return '';
-    const r = Number(delta.toFixed(d));
-    const ic = r > 0 ? 'up' : r < 0 ? 'down' : 'flat';
-    return '<span title="Selisih terhadap 1 jam lalu">' + C.fmtDelta(delta, d) + ' ' + unit + '</span>' + icon(ic);
+
+  function renderCurrent(d) {
+    const L = d && d.latest;
+    setText('nowTime', L ? 'Diukur ' + C.dateTime(L.t) + ' WIB' : '');
+    if (L) { setText('cond', state.stale ? 'Data terakhir ' + C.when(L.t, Date.now()) : C.rainText(L.rain_rate_mmh)); return; }
+    const failed = srcError || state.status === 'error', loading = state.status === 'loading';
+    $('cond').innerHTML = failed ? 'Data tidak tersedia' : loading ? 'Memuat data'
+      : 'Belum ada data dari ' + esc(cfg.NODE_ID) + (DEMO ? '' : '<a href="?demo=1">Lihat data simulasi</a>');
   }
 
-  function renderCards(d) {
-    const L = d && d.latest;
-    const H = d && d.hourAgo;
-    const t = C.pickTemp(L), h = C.pickHum(L);
-    $('tempVal').innerHTML = valueHtml(t.v, 1, '\u00b0C');
-    $('tempSrc').textContent = t.src ? t.src : '';
-    $('tempDelta').innerHTML = deltaHtml(C.deltaSame(L, H, C.pickTemp), 1, '\u00b0C');
-    $('tempNote').textContent = 'Heat index ' + (L && C.isNum(L.heat_index) ? C.fmt(L.heat_index) + ' \u00b0C' : '-');
-
-    $('humVal').innerHTML = valueHtml(h.v, 1, '%RH');
-    $('humSrc').textContent = h.src ? h.src : '';
-    $('humDelta').innerHTML = deltaHtml(C.deltaSame(L, H, C.pickHum), 1, '%RH');
-    $('humNote').textContent = 'Titik embun ' + (L && C.isNum(L.dew_point) ? C.fmt(L.dew_point) + ' \u00b0C' : '-');
-
+  /** Daftar parameter untuk gauge dan tabel. Yang punya `gauge` tampil di keduanya. */
+  function parameters(d) {
+    const L = d && d.latest, H = d && d.hourAgo, rows24 = d ? d.rows24 : [];
+    const temp = C.pickTemp(L), hum = C.pickHum(L);
+    const via = (p) => (p.src === 'DHT22' ? ' (DHT22)' : '');
     // rain_today_mm hanya berlaku untuk hari (WIB) paket terakhir
     const sameDay = L && C.dayKey(L.t) === C.dayKey(Date.now());
-    $('rainVal').innerHTML = valueHtml(sameDay ? L.rain_today_mm : null, 1, 'mm');
-    $('rainNote').textContent = L && !sameDay
-      ? 'Belum ada paket hari ini'
-      : 'Intensitas ' + (L && C.isNum(L.rain_rate_mmh) ? C.fmt(L.rain_rate_mmh) + ' mm/jam' : '-');
+    return [
+      { name: 'Suhu' + via(temp), unit: '\u00b0C', d: 1, v: temp.v, delta: C.deltaSame(L, H, C.pickTemp), pick: (r) => C.pickTemp(r).v, gauge: 'temp' },
+      { name: 'Terasa', unit: '\u00b0C', d: 1, f: 'heat_index' },
+      { name: 'Kelembapan' + via(hum), unit: '%', d: 0, v: hum.v, delta: C.deltaSame(L, H, C.pickHum), pick: (r) => C.pickHum(r).v, gauge: 'hum' },
+      { name: 'Titik embun', unit: '\u00b0C', d: 1, f: 'dew_point' },
+      { name: 'Tekanan', unit: 'hPa', d: 1, f: 'pressure_hpa', gauge: 'pres' },
+      { name: 'Cahaya', unit: 'lx', d: 0, f: 'lux', gauge: 'lux' },
+      { name: 'Intensitas hujan', unit: 'mm/jam', d: 1, f: 'rain_rate_mmh', gauge: 'rate', limit: C.HEAVY_RAIN_MMH },
+      { name: 'Hujan hari ini', unit: 'mm', d: 1, f: 'rain_today_mm', v: sameDay ? L.rain_today_mm : null, delta: L ? C.rainSince(rows24, L.t - HOUR) : null, total: true, gauge: 'rain' },
+    ].map((p) => {
+      const pick = p.pick || ((r) => r[p.f]);
+      return Object.assign({}, p, {
+        pick,
+        v: p.v !== undefined ? p.v : L ? L[p.f] : null,
+        delta: p.delta !== undefined ? p.delta : L && H && C.isNum(L[p.f]) && C.isNum(H[p.f]) ? L[p.f] - H[p.f] : null,
+        mm: p.total ? null : C.minMax(rows24, pick),
+      });
+    });
+  }
 
-    $('presVal').innerHTML = valueHtml(L && L.pressure_hpa, 1, 'hPa');
-    $('presDelta').innerHTML = deltaHtml(L && H && C.isNum(L.pressure_hpa) && C.isNum(H.pressure_hpa) ? L.pressure_hpa - H.pressure_hpa : null, 1, 'hPa');
-    $('presNote').textContent = H ? 'Selisih terhadap 1 jam lalu' : (L ? 'Belum ada data 1 jam lalu' : 'BME280');
+  /* ---------- Gauge ---------- */
+
+  // Busur 240 derajat, pusat (80, 78). pathLength 100 membuat posisi pada busur sama dengan persen skala.
+  const polar = (r, pct) => { const a = ((150 + 2.4 * pct) * Math.PI) / 180; return (80 + r * Math.cos(a)).toFixed(1) + ' ' + (78 + r * Math.sin(a)).toFixed(1); };
+  const arc = (r) => 'M' + polar(r, 0) + 'A' + r + ' ' + r + ' 0 1 1 ' + polar(r, 100);
+
+  function renderGauges(d, list) {
+    const host = $('gauges');
+    const items = list.filter((p) => p.gauge);
+    if (!host.children.length) {
+      host.innerHTML = items.map(() => '<div class="gauge"><h3></h3><svg viewBox="0 6 160 118" role="img">' +
+        '<path class="g-track" d="' + arc(58) + '"/><path class="g-val" pathLength="100" stroke-dasharray="0 200" d="' + arc(58) + '"/>' +
+        '<path class="g-span" pathLength="100" d="' + arc(67) + '"/><path class="g-lim"/>' +
+        '<text class="g-num" x="80" y="84"></text><text class="g-unit" x="80" y="101"></text>' +
+        '<text class="g-lo" x="30" y="122"></text><text class="g-hi" x="130" y="122"></text></svg></div>').join('');
+    }
+    items.forEach((p, i) => {
+      const el = host.children[i], q = (c) => el.querySelector(c);
+      const s = C.gaugeScale(p.gauge, p.v), pct = (v) => C.gaugePct(v, s);
+      const lo = p.mm ? pct(p.mm.lo) : 0, hi = p.mm ? pct(p.mm.hi) : 0;
+      el.classList.toggle('over', !!p.limit && C.isNum(p.v) && p.v > p.limit);
+      q('h3').textContent = p.name;
+      q('.g-val').setAttribute('stroke-dasharray', (C.isNum(p.v) ? pct(p.v).toFixed(1) : 0) + ' 200');
+      q('.g-span').setAttribute('stroke-dasharray', '0 ' + lo.toFixed(1) + ' ' + (hi - lo).toFixed(1) + ' 200');
+      q('.g-lim').setAttribute('d', p.limit ? 'M' + polar(51, pct(p.limit)) + 'L' + polar(65, pct(p.limit)) : '');
+      q('.g-num').textContent = C.fmt(p.v, p.d);
+      q('.g-unit').textContent = p.unit;
+      q('.g-lo').textContent = C.fmt(s.lo, 0);
+      q('.g-hi').textContent = C.fmt(s.hi, 0);
+      q('svg').setAttribute('aria-label', p.name + ' ' + (C.isNum(p.v) ? C.fmt(p.v, p.d) + ' ' + p.unit : 'tidak ada data') + ', skala ' + C.fmt(s.lo, 0) + ' sampai ' + C.fmt(s.hi, 0));
+    });
+  }
+
+  /* ---------- Rincian ---------- */
+
+  /** Garis kecil 24 jam: rata-rata per 30 menit, terputus jika tidak ada data. */
+  function sparkHtml(rows, pick, now) {
+    const N = 48, W = 118, H = 24, from = now - DAY;
+    const sum = new Array(N).fill(0), n = new Array(N).fill(0);
+    for (const r of rows) {
+      const v = pick(r), i = Math.min(N - 1, Math.floor(((r.t - from) / DAY) * N));
+      if (i >= 0 && C.isNum(v)) { sum[i] += v; n[i]++; }
+    }
+    const vals = sum.map((s, i) => (n[i] ? s / n[i] : null));
+    const mm = C.minMax(vals, (v) => v);
+    if (!mm) return '';
+    let path = '', pen = false;
+    vals.forEach((v, i) => {
+      if (v === null) { pen = false; return; }
+      const at = ((i / (N - 1)) * W).toFixed(1) + ' ' + (H - 2 - (mm.hi > mm.lo ? ((v - mm.lo) / (mm.hi - mm.lo)) * (H - 4) : 0)).toFixed(1);
+      path += pen ? 'L' + at : 'M' + at + 'L' + at;
+      pen = true;
+    });
+    return '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" aria-hidden="true"><path d="' + path + '"/></svg>';
+  }
+
+  function renderReadings(d, list) {
+    const now = Date.now(), rows24 = d ? d.rows24 : [];
+    $('readings').innerHTML = list.map((p) =>
+      '<tr><td>' + p.name + '</td><td class="num val">' + C.fmt(p.v, p.d) + '<span class="unit">' + p.unit + '</span></td>' +
+      '<td class="num dim">' + C.fmtDelta(p.delta, p.d) + '</td>' +
+      '<td class="num dim c-min">' + (p.mm ? C.fmt(p.mm.lo, p.d) : '-') + '</td><td class="num dim">' + (p.mm ? C.fmt(p.mm.hi, p.d) : '-') + '</td>' +
+      '<td class="c-spark">' + sparkHtml(rows24, p.pick, now) + '</td></tr>').join('');
+  }
+
+  /* ---------- Peringatan dan kejadian ---------- */
+
+  const logItem = (time, title, detail, level) => '<li class="' + (level || '') + '"><time>' + time + '</time><div><b>' + esc(title) + '</b><span>' + esc(detail) + '</span></div></li>';
+
+  function renderEvents(d) {
+    const now = Date.now();
+    const none = (t) => '<li class="none">' + t + '</li>';
+    if (!d || !d.latest) {
+      $('alertList').innerHTML = none(emptyText());
+      $('activityList').innerHTML = '';
+      return;
+    }
+    const clock = (t) => (now - t < DAY ? C.hhmm(t) : C.dayMonth(t));
+    const alerts = C.alerts({ rows: d.rows24, latest: d.latest, lastRcv: d.lastRcv, now });
+    $('alertList').innerHTML = alerts.length
+      ? alerts.map((a) => logItem(a.kind === 'loss' ? '' : clock(a.t), a.title, a.detail, a.level)).join('')
+      : none('Tidak ada peringatan');
+    const acts = C.activities(d.rows24);
+    const shown = acts.slice(0, Math.max(2, 6 - alerts.length));
+    $('activityList').innerHTML = shown.map((a) => logItem(clock(a.t), a.title, a.detail)).join('') +
+      (acts.length > shown.length ? none('+' + (acts.length - shown.length) + ' kejadian lain') : '');
+  }
+
+  /* ---------- Status TX, RX, server ---------- */
+
+  const STRIP_WORD = { LORA: 'hilang', WIFI: 'susulan' };
+
+  function stripHtml(p) {
+    return '<div class="strip" aria-hidden="true">' + p.strip.map((b) => {
+      const minor = p.key === 'LORA' && b.bad / (b.n + b.bad) <= C.LOSS_LIMIT_PCT / 100; // hilang di bawah batas 5% masih wajar
+      const cls = !b.n && !b.bad ? 'none' : b.bad && !minor ? 'some' : '';
+      return '<i class="' + cls + '" title="' + C.hhmm(b.from) + '\u2013' + C.hhmm(b.to) + ': ' +
+        (cls === 'none' ? 'tidak ada paket' : b.n + ' paket' + (b.bad ? ', ' + b.bad + ' ' + (STRIP_WORD[p.key] || 'gagal') : '')) + '"></i>';
+    }).join('') + '</div>';
+  }
+  function partsHtml(parts) {
+    return parts.map((p) => '<li><span class="pn">' + p.name + '</span><span class="st ' + p.state + '">' + esc(p.label) + '</span>' +
+      '<span class="pd">' + esc(p.detail) + '</span>' + (p.strip && p.strip.some((b) => b.n) ? stripHtml(p) : '') + '</li>').join('');
+  }
+
+  function renderDevices() {
+    const d = state.data;
+    const err = srcError || state.error;
+    const s = C.deviceStatus({ rows: d ? d.rows24 : [], latest: d && d.latest, lastRcv: d && d.lastRcv, now: Date.now(), conn: err && !d ? null : state.conn, error: err });
+    const L = d && d.latest;
+    for (const [id, u] of [['tx', s.tx], ['rx', s.rx], ['sv', s.server]]) {
+      $(id + 'Chip').className = 'st ' + u.state;
+      setText(id + 'Chip', u.label);
+      $(id + 'Parts').innerHTML = partsHtml(u.parts);
+    }
+    const live = !!L && !s.stale;
+    $('flow').classList.toggle('is-on', live && !err);
+    setText('sigText', 'LoRa 433 MHz' + (live && C.isNum(L.rssi) ? ', ' + C.fmt(L.rssi, 0) + ' dBm' : ''));
+    setText('netText', 'Wi-Fi' + (live && C.isNum(s.delay) ? ', ' + Math.max(0, Math.round(s.delay / 1000)) + ' detik' : ''));
+    const none = err ? 'Data tidak tersedia' : state.status === 'loading' ? 'Memuat data' : 'Belum ada paket';
+    setText('txLine', L ? 'Paket ' + (C.isNum(L.seq) ? L.seq.toLocaleString('id-ID') : '-') + ', diukur ' + C.when(L.t, Date.now()) : none);
+    setText('svLine', d ? 'Diperbarui ' + C.hhmmss(d.now) : none);
+  }
+
+  /** Jalankan animasi paket hanya saat paket yang benar-benar baru tiba. */
+  function announcePacket(d) {
+    const L = d && d.latest;
+    const key = L ? L.t + ':' + L.seq : null;
+    const fresh = key && state.lastKey && key !== state.lastKey;
+    if (key) state.lastKey = key;
+    if (!fresh || document.hidden) return;
+    const f = $('flow');
+    f.classList.remove('go');
+    void f.offsetWidth; // mulai ulang animasi
+    f.classList.add('go');
   }
 
   /* ---------- Warna tema untuk grafik ---------- */
@@ -214,10 +360,12 @@
   function theme() {
     const cs = getComputedStyle(document.documentElement);
     const v = (n) => cs.getPropertyValue(n).trim();
-    return { ink: v('--ink'), muted: v('--muted'), line: v('--line'), blue: v('--blue'), panel: v('--panel'),
-      surface: v('--surface'), track: v('--track'), late: v('--late'), warn: v('--warn') };
+    return { ink: v('--ink'), muted: v('--muted'), line: v('--line'), card: v('--card'), track: v('--track'),
+      bme: v('--bme'), dht: v('--dht'), lux: v('--lux'), rain: v('--rain'), late: v('--warn-mark') };
   }
 
+  const FONT = '"IBM Plex Sans", "Segoe UI", system-ui, sans-serif';
+  const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const charts = {};
   function chart(id) {
     if (!window.echarts) return null;
@@ -236,22 +384,22 @@
   }
   function noChartLib(id) {
     if (window.echarts) return false;
-    chartMsg(id, 'Grafik tidak dapat ditampilkan: pustaka ECharts gagal dimuat dari CDN. Periksa koneksi internet.');
+    chartMsg(id, 'Grafik gagal dimuat. Periksa koneksi internet.');
     return true;
   }
   function emptyText() {
     if (srcError || state.status === 'error') return 'Data tidak tersedia';
-    if (state.status === 'loading') return 'Memuat\u2026';
-    return 'Belum ada data pada rentang ini';
+    if (state.status === 'loading') return 'Memuat data';
+    return 'Belum ada data';
   }
 
   /* ---------- Grafik garis ---------- */
 
   const TABS = {
-    temp: { unit: '\u00b0C', d: 1, a: 'temp_bme', b: 'temp_dht', name: 'Suhu' },
-    hum: { unit: '%RH', d: 1, a: 'hum_bme', b: 'hum_dht', name: 'Kelembapan' },
-    pres: { unit: 'hPa', d: 1, a: 'pressure_hpa', name: 'Tekanan', label: 'BME280' },
-    lux: { unit: 'lx', d: 0, a: 'lux', name: 'Cahaya', label: 'BH1750' },
+    temp: { unit: '\u00b0C', d: 1, a: 'temp_bme', b: 'temp_dht', name: 'Suhu', color: 'bme' },
+    hum: { unit: '%RH', d: 1, a: 'hum_bme', b: 'hum_dht', name: 'Kelembapan', color: 'bme' },
+    pres: { unit: 'hPa', d: 1, a: 'pressure_hpa', name: 'Tekanan', label: 'BME280', color: 'bme' },
+    lux: { unit: 'lx', d: 0, a: 'lux', name: 'Cahaya', label: 'BH1750', color: 'lux' },
   };
 
   function renderLine(d) {
@@ -260,8 +408,9 @@
     const T = theme();
     const legend = $('lineLegend');
     legend.innerHTML = tab.b
-      ? '<span><i></i>BME280</span><span><i class="dash"></i>DHT22</span>'
-      : '<span><i></i>' + tab.label + '</span>';
+      ? '<span><i style="--k:' + T.bme + '"></i>BME280</span><span><i class="dash" style="--k:' + T.dht + '"></i>DHT22</span>'
+      : '<span>' + tab.label + '</span>';
+    const main = T[tab.color];
     if (noChartLib(id)) return;
     const c = chart(id);
     const has = d && d.buckets.some((b) => C.isNum(b[tab.a]) || (tab.b && C.isNum(b[tab.b])));
@@ -280,21 +429,20 @@
 
     const series = [{
       name: tab.b ? 'BME280' : tab.label, type: 'line', data: pt(tab.a), showSymbol: false, connectNulls: false,
-      smooth: 0.2, lineStyle: { width: 2, color: T.ink }, itemStyle: { color: T.ink },
-      areaStyle: tab.b ? undefined : { color: T.ink, opacity: 0.05 }, z: 3,
+      lineStyle: { width: 1.8, color: main, join: 'round' }, itemStyle: { color: main }, z: 3,
     }];
     if (tab.b) {
       series.push({
         name: 'DHT22', type: 'line', data: pt(tab.b), showSymbol: false, connectNulls: false,
-        smooth: 0.2, lineStyle: { width: 1.6, color: T.blue, type: [5, 4] }, itemStyle: { color: T.blue }, z: 2,
+        lineStyle: { width: 1.8, color: T.dht, type: [5, 3] }, itemStyle: { color: T.dht }, z: 2,
       });
     }
     c.setOption({
-      animation: false,
-      textStyle: { fontFamily: 'Inter, system-ui, sans-serif' },
+      animation: state.animateChart && !calm, animationDuration: 400,
+      textStyle: { fontFamily: FONT },
       grid: { left: 8, right: 12, top: 12, bottom: 4, containLabel: true },
       tooltip: {
-        trigger: 'axis', backgroundColor: T.surface, borderColor: T.line, textStyle: { color: T.ink, fontSize: 12 },
+        trigger: 'axis', backgroundColor: T.card, borderColor: T.line, textStyle: { color: T.ink, fontSize: 12 },
         axisPointer: { type: 'line', lineStyle: { color: T.muted, width: 1 } },
         formatter: (ps) => {
           if (!ps.length) return '';
@@ -323,38 +471,34 @@
     let note = '';
     if (tab.b) {
       const md = C.meanDiff(d.buckets, tab.a, tab.b);
-      note = 'Rata-rata selisih BME280 \u2212 DHT22: ' + (C.isNum(md) ? C.fmtDelta(md, 1) + ' ' + tab.unit : '-') + ' (' + RANGE_TEXT[d.range] + ')';
+      note = 'Selisih rata-rata BME280 \u2212 DHT22: ' + (C.isNum(md) ? C.fmtDelta(md, 1) + ' ' + tab.unit : '-');
     } else {
       const vals = d.buckets.map((b) => b[tab.a]).filter(C.isNum);
-      note = vals.length ? 'Rentang ' + C.fmt(Math.min(...vals), tab.d) + '\u2013' + C.fmt(Math.max(...vals), tab.d) + ' ' + tab.unit + ' (' + RANGE_TEXT[d.range] + ')' : '';
+      note = vals.length ? 'Min ' + C.fmt(Math.min(...vals), tab.d) + ' ' + tab.unit + ', maks ' + C.fmt(Math.max(...vals), tab.d) + ' ' + tab.unit : '';
     }
-    $('lineNote').textContent = note + (filled.some((b) => !b.n) ? ' \u00b7 Garis terputus = tidak ada data.' : '');
+    $('lineNote').textContent = note;
   }
 
-  /* ---------- Kualitas LoRa ---------- */
+  /* ---------- Sinyal LoRa ---------- */
 
   function renderLora(d) {
     const el = $('loraList');
+    el.classList.toggle('is-old', state.stale);
     const L = d && d.latest;
-    const tot = d ? C.totals(d.buckets) : null;
-    const loss = tot && tot.lossPct;
-    const lossBad = C.isNum(loss) && loss > C.LOSS_LIMIT_PCT;
-    const pct = (v, lo, hi) => Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100));
-    const rangeTxt = d ? RANGE_TEXT[d.range] : '';
-    const items = [
-      ['RSSI terakhir', valueHtml(L && L.rssi, 0, 'dBm'), tot && C.isNum(tot.rssiAvg) ? 'Rata-rata ' + C.fmt(tot.rssiAvg, 0) + ' dBm' : '',
-        L && C.isNum(L.rssi) ? '<div class="bar" aria-hidden="true"><b style="width:' + pct(L.rssi, -130, -40) + '%"></b></div>' : ''],
-      ['SNR terakhir', valueHtml(L && L.snr, 1, 'dB'), tot && C.isNum(tot.snrAvg) ? 'Rata-rata ' + C.fmt(tot.snrAvg, 1) + ' dB' : '',
-        L && C.isNum(L.snr) ? '<div class="bar" aria-hidden="true"><b style="width:' + pct(L.snr, -20, 15) + '%"></b></div>' : ''],
-      ['Packet loss', C.isNum(loss) ? '<span class="' + (lossBad ? 'bad' : '') + '">' + C.fmt(loss, 1) + '<span class="unit">%</span></span>' : '-',
-        lossBad ? '<span class="bad">Melewati batas 5%</span>' : 'Target maksimal 5%',
-        C.isNum(loss) ? '<div class="bar" aria-hidden="true"><b class="' + (lossBad ? 'bad' : '') + '" style="width:' + pct(loss, 0, 10) + '%"></b><s style="left:50%"></s></div>' : ''],
-      ['Paket diterima', tot ? tot.received.toLocaleString('id-ID') : '-',
-        tot ? tot.lost.toLocaleString('id-ID') + ' hilang \u00b7 ' + tot.restarts + ' restart \u00b7 ' + tot.late.toLocaleString('id-ID') + ' menyusul' : '', ''],
-    ];
-    el.innerHTML = items.map(([k, v, sub, bar]) =>
-      '<div><dt>' + k + (rangeTxt && (k === 'Packet loss' || k === 'Paket diterima') ? ' (' + rangeTxt + ')' : '') + '</dt><dd>' + v +
-      (sub ? '<span class="sub">' + sub + '</span>' : '') + bar + '</dd></div>').join('');
+    const tot = d && d.buckets.length ? C.totals(d.buckets) : null;
+    const count = (k) => (tot ? tot[k].toLocaleString('id-ID') : '-');
+    const lossBad = tot && tot.lossPct > C.LOSS_LIMIT_PCT;
+    $('loraMeta').textContent = tot ? RANGE_TEXT[d.range] : '';
+    el.innerHTML = kvHtml([
+      ['RSSI terakhir', valueHtml(L && L.rssi, 0, 'dBm')],
+      ['RSSI rata-rata', valueHtml(tot && tot.rssiAvg, 0, 'dBm')],
+      ['SNR terakhir', valueHtml(L && L.snr, 1, 'dB')],
+      ['SNR rata-rata', valueHtml(tot && tot.snrAvg, 1, 'dB')],
+      ['Packet loss (batas 5%)', '<span class="' + (lossBad ? 'bad' : '') + '">' + valueHtml(tot && tot.lossPct, 1, '%') + '</span>'],
+      ['Paket diterima', count('received')],
+      ['Paket hilang', count('lost')],
+      ['Paket susulan', count('late')],
+    ]);
   }
 
   /* ---------- Hujan per jam ---------- */
@@ -370,16 +514,16 @@
     const points = d.buckets.map((b) => ({ t: b.t, rain: b.rain_today_last }));
     const hours = C.hourlyRain(points, d.w.from, d.w.to);
     const total = hours.reduce((s, h) => s + (h.mm || 0), 0);
-    $('rainMeta').textContent = 'Total ' + C.fmt(total, 1) + ' mm \u00b7 ' + RANGE_TEXT[d.range];
+    $('rainMeta').textContent = 'Total ' + C.fmt(total, 1) + ' mm';
     chartMsg(id, hours.some((h) => C.isNum(h.mm)) ? null : emptyText());
     const is7d = d.range === '7d';
     c.setOption({
-      animation: false,
-      textStyle: { fontFamily: 'Inter, system-ui, sans-serif' },
+      animation: state.animateChart && !calm, animationDuration: 400,
+      textStyle: { fontFamily: FONT },
       grid: { left: 8, right: 8, top: 24, bottom: 4, containLabel: true },
       tooltip: {
         trigger: 'axis', axisPointer: { type: 'shadow', shadowStyle: { color: T.line, opacity: 0.5 } },
-        backgroundColor: T.surface, borderColor: T.line, textStyle: { color: T.ink, fontSize: 12 },
+        backgroundColor: T.card, borderColor: T.line, textStyle: { color: T.ink, fontSize: 12 },
         formatter: (ps) => {
           const h = hours[ps[0].dataIndex];
           return '<div style="font-weight:600">' + C.dayMonth(h.t) + ', ' + C.hhmm(h.t) + '\u2013' + C.hhmm(h.t + HOUR) + '</div>' +
@@ -404,7 +548,7 @@
         name: 'mm', nameTextStyle: { color: T.muted, fontSize: 11, align: 'right' },
       },
       series: [{
-        type: 'bar', data: hours.map((h) => h.mm), itemStyle: { color: T.blue, borderRadius: [3, 3, 0, 0] },
+        type: 'bar', data: hours.map((h) => h.mm), itemStyle: { color: T.rain, borderRadius: [2, 2, 0, 0] },
         barMaxWidth: 18, barCategoryGap: is7d ? '20%' : '35%',
       }],
     }, true);
@@ -429,14 +573,14 @@
 
     const pk = C.analyzePackets(rows);
     $('ribbonMeta').textContent = d
-      ? (from === hStart ? '24 jam terakhir' : 'Hari ini') + ' \u00b7 ' + pk.received.toLocaleString('id-ID') + ' diterima \u00b7 ' +
-        pk.lost.toLocaleString('id-ID') + ' hilang' + (C.isNum(pk.lossPct) ? ' (' + C.fmt(pk.lossPct, 1) + '%)' : '') + ' \u00b7 ' + pk.restarts.length + ' restart'
+      ? (from === hStart ? 'Sejak ' + C.hhmm(hStart) + (C.dayKey(hStart) < C.dayKey(now) ? ' kemarin' : '') : 'Hari ini') + ': ' + pk.received.toLocaleString('id-ID') + ' paket, ' +
+        pk.lost.toLocaleString('id-ID') + ' hilang' + (C.isNum(pk.lossPct) ? ' (' + C.fmt(pk.lossPct, 1) + '%)' : '')
       : '';
-    canvas.setAttribute('aria-label', 'Riwayat paket: ' + $('ribbonMeta').textContent);
+    canvas.setAttribute('aria-label', 'Paket per jam. ' + $('ribbonMeta').textContent);
 
     const W = Math.max(200, wrap.clientWidth);
-    const labelW = 40, rowH = 7, gap = 3;
-    const H = Math.max(1, hours.length) * (rowH + gap) + 4;
+    const labelW = 40, rowH = 9, gap = 3;
+    const H = rows.length ? hours.length * (rowH + gap) + 4 : 28;
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.round(W * dpr);
     canvas.height = Math.round(H * dpr);
@@ -448,11 +592,11 @@
     ribbonState.geom = { labelW, rowH, gap, plotW, W, H };
     if (!rows.length) {
       g.fillStyle = T.muted;
-      g.font = '13px Inter, system-ui, sans-serif';
-      g.fillText(d ? 'Belum ada paket pada rentang ini' : emptyText(), labelW, 16);
+      g.font = '13px ' + FONT;
+      g.fillText(emptyText(), 0, 16);
       return;
     }
-    g.font = '11px Inter, system-ui, sans-serif';
+    g.font = '11px ' + FONT;
     g.textBaseline = 'middle';
     hours.forEach((h, i) => {
       const y = 2 + i * (rowH + gap);
@@ -461,7 +605,7 @@
       // jalur abu = waktu yang sudah lewat; paket digambar di atasnya, celah = paket hilang
       const elapsed = Math.min(1, Math.max(0, (now - h) / HOUR));
       g.fillStyle = T.track;
-      g.fillRect(labelW, y, plotW * elapsed, rowH);
+      g.beginPath(); g.roundRect(labelW, y, plotW * elapsed, rowH, 0); g.fill();
     });
     const restartT = new Set(pk.restarts.map((r) => r.t));
     for (const r of rows) {
@@ -473,7 +617,7 @@
         g.fillStyle = T.ink;
         g.fillRect(x - 1, y - 2, 3, rowH + 4);
       } else {
-        g.fillStyle = C.isLate(r) ? T.late : T.ink;
+        g.fillStyle = C.isLate(r) ? T.late : T.rain;
         g.fillRect(x - 0.5, y, 1, rowH);
       }
     }
@@ -497,9 +641,9 @@
     const tol = (HOUR / plotW) * 6;
     let html;
     if (best && bd <= tol) {
-      html = C.hhmmss(best.t) + ' \u00b7 seq ' + best.seq.toLocaleString('id-ID') + (C.isLate(best) ? ' \u00b7 menyusul, diterima ' + C.hhmm(best.rcv) : '');
+      html = C.hhmmss(best.t) + ', No. ' + best.seq.toLocaleString('id-ID') + (C.isLate(best) ? ', susulan ' + C.hhmm(best.rcv) : '');
     } else {
-      html = C.hhmm(t) + ' \u00b7 tidak ada paket';
+      html = C.hhmm(t) + ', tidak ada paket';
     }
     tip.textContent = html;
     tip.hidden = false;
@@ -514,9 +658,8 @@
     const tb = $('tbody');
     const rows = d ? d.table.slice(0, TABLE_PAGE) : [];
     const more = d ? d.table.length > TABLE_PAGE : false;
-    $('tableMeta').textContent = d ? 'Urut dari yang terbaru \u00b7 ' + RANGE_TEXT[d.range] + ' \u00b7 waktu WIB' : '';
     if (!rows.length) {
-      tb.innerHTML = '<tr><td class="empty" colspan="13">' + (d ? 'Belum ada data pada rentang ini' : emptyText()) + '</td></tr>';
+      tb.innerHTML = '<tr><td class="empty" colspan="13">' + emptyText() + '</td></tr>';
     } else {
       const n = (v, dg) => C.fmt(v, dg);
       tb.innerHTML = rows.map((r) => '<tr>' +
@@ -527,14 +670,14 @@
         '<td class="num">' + n(r.pressure_hpa, 1) + '</td><td class="num">' + n(r.lux, 0) + '</td>' +
         '<td class="num">' + n(r.rain_today_mm, 1) + '</td><td class="num">' + n(r.rain_rate_mmh, 1) + '</td>' +
         '<td class="num">' + n(r.rssi, 0) + '</td><td class="num">' + n(r.snr, 1) + '</td>' +
-        '<td>' + (C.isLate(r) ? '<span class="tag" title="Diterima ' + C.dateTime(r.rcv) + '">Menyusul ' + C.hhmm(r.rcv) + '</span>' : '') + '</td>' +
+        '<td>' + (C.isLate(r) ? '<span class="tag" title="Diterima ' + C.dateTime(r.rcv) + '">Susulan ' + C.hhmm(r.rcv) + '</span>' : '') + '</td>' +
         '</tr>').join('');
     }
     $('prevPage').disabled = !d || state.tablePage === 0;
     $('nextPage').disabled = !d || !more;
     $('pageInfo').textContent = d && rows.length ? 'Halaman ' + (state.tablePage + 1) : '';
     $('csvBtn').disabled = !d || state.status !== 'ready';
-    $('csvText').textContent = 'Unduh CSV (' + RANGE_TEXT[state.range] + ')';
+    $('csvText').textContent = 'Unduh CSV (' + RANGE_TEXT[state.range].toLowerCase() + ')';
   }
 
   async function downloadCsv() {
@@ -563,84 +706,26 @@
     }
   }
 
-  /* ---------- Panel kanan ---------- */
-
-  function feedItem(ic, level, title, detail, time) {
-    return '<li><span class="fi ' + (level || '') + '">' + icon(ic) + '</span><div><div class="ft ' + (level || '') + '">' + esc(title) +
-      '</div><div class="fd">' + esc(detail) + (time ? ' \u00b7 ' + esc(time) : '') + '</div></div></li>';
-  }
-
-  function renderAside(d) {
-    const now = Date.now();
-    const al = $('alertList'), ac = $('activityList'), st = $('statusList'), sl = $('sensorList');
-    if (!d) {
-      const t = '<li class="empty"><span class="none">' + emptyText() + '</span></li>';
-      al.innerHTML = t; ac.innerHTML = t; sl.innerHTML = '';
-      st.innerHTML = '<div><dt>Koneksi</dt><dd>' + connText() + '</dd></div>';
-      return;
-    }
-    const rows = d.rows24;
-    const alerts = C.alerts({ rows, latest: d.latest, lastRcv: d.lastRcv, now });
-    al.innerHTML = alerts.length
-      ? alerts.map((a) => feedItem('alert', a.level, a.title, a.detail)).join('')
-      : '<li class="empty"><span class="none">Tidak ada peringatan.</span></li>';
-
-    const acts = C.activities(rows);
-    const ICON = { restart: 'restart', late: 'late', reconnect: 'wifi', resume: 'radio' };
-    const shown = acts.slice(0, 6);
-    ac.innerHTML = shown.length
-      ? shown.map((a) => feedItem(ICON[a.kind], '', a.title, a.detail, C.ago(now - a.t))).join('') +
-        (acts.length > shown.length ? '<li class="empty"><span class="none">dan ' + (acts.length - shown.length) + ' aktivitas lain</span></li>' : '')
-      : '<li class="empty"><span class="none">Tidak ada aktivitas.</span></li>';
-
-    const L = d.latest;
-    st.innerHTML = [
-      ['Node', esc(cfg.NODE_ID)],
-      ['Diukur', L ? C.dateTime(L.t) : '-'],
-      ['Diterima', d.lastRcv ? C.dateTime(d.lastRcv) : '-'],
-      ['Koneksi', connText()],
-    ].map(([k, v]) => '<div><dt>' + k + '</dt><dd>' + v + '</dd></div>').join('');
-
-    const ss = C.sensorStatus(rows, L);
-    sl.innerHTML = ss.map((s) => {
-      const fail = s.ok === false;
-      const detail = s.fails
-        ? 'Gagal ' + s.fails.toLocaleString('id-ID') + '\u00d7 dari ' + s.total.toLocaleString('id-ID') + ' paket (24 jam), terakhir ' + C.hhmm(s.lastFail)
-        : (s.total ? 'Tidak pernah gagal dalam 24 jam' : '');
-      const none = s.ok === null;
-      return '<li><span class="' + (fail ? 'fail' : none ? 'na' : 'ok') + '">' + icon(fail ? 'x' : none ? 'none' : 'check') + '</span>' +
-        '<div><div>' + s.key + '</div>' + (detail ? '<div class="sd">' + detail + '</div>' : '') + '</div>' +
-        '<span class="st ' + (fail ? 'fail' : '') + '">' + (s.ok === null ? '-' : fail ? 'Gagal terbaca' : 'Normal') + '</span></li>';
-    }).join('');
-  }
-
-  function connText() {
-    if (state.conn === 'sim') return 'Simulasi';
-    if (state.conn === 'realtime') return 'Realtime';
-    if (state.conn === 'polling') return 'Polling tiap 30 detik';
-    return '-';
-  }
-
   /* ---------- Detak per detik: "Diterima X lalu" dan deteksi data basi ---------- */
 
   function tick() {
     const d = state.data;
-    const recv = $('recv'), txt = $('recvText');
+    const recv = $('recv');
     const now = Date.now();
     if (d && d.lastRcv) {
       const age = now - d.lastRcv;
-      const stale = age > C.STALE_MS;
-      txt.textContent = stale ? 'Tidak ada data masuk sejak ' + C.hhmm(d.lastRcv) : 'Diterima ' + C.ago(age);
+      const stale = isStale(d);
+      setText('recvText', stale ? 'Tidak ada data sejak ' + (C.dayKey(d.lastRcv) === C.dayKey(now) ? C.hhmm(d.lastRcv) : C.dayMonth(d.lastRcv)) : 'Diterima ' + C.ago(age));
+      setText('rxLine', 'Paket terakhir ' + C.ago(age));
       recv.className = 'recv ' + (stale ? 'stale' : 'live');
       if (stale !== state.stale) {
         state.stale = stale;
-        $('main').classList.toggle('is-stale', stale);
-        renderStateMsg();
-        renderAside(d);
+        renderNow(); renderDevices(); renderLora(d);
       }
     } else {
       recv.className = 'recv';
-      txt.textContent = state.status === 'loading' ? 'Memuat\u2026' : state.status === 'error' || srcError ? 'Tidak tersambung' : 'Belum ada data';
+      setText('recvText', state.status === 'loading' && !srcError ? 'Memuat' : state.status === 'error' || srcError ? 'Tidak tersambung' : 'Belum ada data');
+      setText('rxLine', $('txLine').textContent);
     }
   }
 
@@ -650,7 +735,7 @@
     const dark = document.documentElement.getAttribute('data-theme') === 'dark';
     const b = $('themeBtn');
     b.innerHTML = icon(dark ? 'sun' : 'moon');
-    b.setAttribute('aria-label', dark ? 'Aktifkan mode terang' : 'Aktifkan mode gelap');
+    b.setAttribute('aria-label', dark ? 'Mode terang' : 'Mode gelap');
     b.title = dark ? 'Mode terang' : 'Mode gelap';
   }
   function toggleTheme() {
@@ -672,14 +757,10 @@
       const el = document.getElementById(a.dataset.target);
       if (!el) return;
       e.preventDefault();
-      el.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+      (a.dataset.target === 'kondisi' ? document.body : el).scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
       history.replaceState(null, '', location.search + '#' + a.dataset.target);
       setActive(a.dataset.target);
       lock = Date.now() + 900;
-      if (el.classList.contains('panel')) {
-        el.classList.add('flash');
-        setTimeout(() => el.classList.remove('flash'), 1200);
-      }
     }));
     const ids = links.map((a) => a.dataset.target);
     const onScroll = () => {
@@ -689,11 +770,12 @@
         const el = document.getElementById(id);
         if (el && el.getBoundingClientRect().top < window.innerHeight * 0.35) cur = id;
       }
-      if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) cur = ids[ids.length - 1];
+      if (window.scrollY < 8) cur = ids[0];
+      else if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) cur = ids[ids.length - 1];
       setActive(cur);
     };
     window.addEventListener('scroll', onScroll, { passive: true });
-    onScroll();
+    new ResizeObserver(onScroll).observe($('main')); // tinggi halaman berubah setelah data tampil
   }
 
   /* ---------- Event ---------- */
@@ -702,6 +784,7 @@
     document.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => {
       if (state.range === b.dataset.range) return;
       state.range = b.dataset.range;
+      state.animateChart = true;
       state.tablePage = 0;
       writePref('ws-range', state.range);
       renderFrame();
@@ -709,8 +792,10 @@
     }));
     document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
       state.tab = b.dataset.tab;
+      state.animateChart = true;
       renderFrame();
       renderLine(state.data);
+      state.animateChart = false;
     }));
     $('themeBtn').addEventListener('click', toggleTheme);
     $('csvBtn').addEventListener('click', downloadCsv);
@@ -732,12 +817,12 @@
   setupNav();
   renderAll();
   setInterval(tick, 1000);
-  // Geser jendela waktu dan aktivitas walau tidak ada data baru.
+  // Geser jendela waktu dan kejadian walau tidak ada data baru.
   setInterval(scheduleRefresh, 5 * 60 * 1000);
   if (src) {
     src.subscribe(
       () => scheduleRefresh(),
-      (conn) => { state.conn = conn; if (state.data) renderAside(state.data); }
+      (conn) => { state.conn = conn; renderDevices(); }
     );
     refresh();
   }

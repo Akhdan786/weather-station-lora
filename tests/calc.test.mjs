@@ -141,7 +141,7 @@ test('peringatan: hujan lebat, packet loss > 5%, sensor gagal, data basi', () =>
   const a = C.alerts({ rows, latest, lastRcv: rows[19].rcv, now: rows[19].rcv + 4 * MIN });
   const kinds = a.map((x) => x.kind).sort();
   assert.deepEqual(kinds, ['loss', 'rain', 'sensor', 'stale']);
-  assert.match(a.find((x) => x.kind === 'stale').title, /^Tidak ada data masuk sejak \d\d\.\d\d$/);
+  assert.match(a.find((x) => x.kind === 'stale').title, /^Tidak ada data sejak \d\d\.\d\d$/);
   assert.match(a.find((x) => x.kind === 'sensor').title, /DHT22/);
 });
 

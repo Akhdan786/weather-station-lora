@@ -88,8 +88,12 @@
     const m = Math.round(ms / MIN);
     if (m < 60) return m + ' menit';
     const h = Math.floor(m / 60), r = m % 60;
+    if (h >= 48) return Math.floor(h / 24) + ' hari';
     return h + ' jam' + (r ? ' ' + r + ' menit' : '');
   }
+
+  /** Jam saja bila masih hari yang sama dengan now, selain itu tanggal dan jam. */
+  function when(t, now) { return dayKey(t) === dayKey(now) ? hhmm(t) : dateTime(t); }
 
   /* ---------- Rentang waktu ---------- */
 
@@ -308,7 +312,191 @@
     });
   }
 
-  /* ---------- Peringatan dan aktivitas ---------- */
+  /** Hujan dari intensitas paket terakhir (mm/jam). */
+  function rainText(rate) {
+    if (!isNum(rate)) return 'Penakar hujan gagal';
+    return rate <= 0 ? 'Tidak hujan' : rate > HEAVY_RAIN_MMH ? 'Hujan lebat' : rate >= 5 ? 'Hujan sedang' : 'Hujan ringan';
+  }
+
+  /** Skala gauge {lo, hi}. Bergeser atau melebar bila nilainya di luar skala biasa. */
+  const GAUGE_MAX = { temp: [50, 60], hum: [100], lux: [70000, 130000], rain: [100, 200, 500, 1000], rate: [100, 200, 500] };
+  function gaugeScale(kind, v) {
+    if (kind === 'pres') { // tekanan bergantung pada ketinggian stasiun
+      const mid = !isNum(v) || (v >= 980 && v <= 1040) ? 1010 : Math.round(v / 10) * 10;
+      return { lo: mid - 30, hi: mid + 30 };
+    }
+    const m = GAUGE_MAX[kind];
+    return { lo: 0, hi: m.find((x) => !isNum(v) || v <= x) || m[m.length - 1] };
+  }
+  /** Posisi v pada skala, 0\u2013100. */
+  function gaugePct(v, s) { return Math.max(0, Math.min(100, ((v - s.lo) / (s.hi - s.lo)) * 100)); }
+
+  /** Hujan (mm) sejak `from`, dihitung dari kenaikan penghitung harian. null = tidak ada data pembanding. */
+  function rainSince(rows, from) {
+    let sum = 0, prev = null, seen = false;
+    for (const r of rows) {
+      if (!isNum(r.rain_today_mm)) continue;
+      if (prev && r.t > from) {
+        seen = true;
+        const reset = dayKey(r.t) !== dayKey(prev.t) || r.rain_today_mm < prev.rain_today_mm;
+        sum += reset ? r.rain_today_mm : r.rain_today_mm - prev.rain_today_mm;
+      }
+      prev = r;
+    }
+    return seen ? Math.round(sum * 100) / 100 : null;
+  }
+
+  /** Mutu sinyal LoRa SF10 (batas demodulasi sekitar -15 dB SNR). */
+  function signalLevel(rssi, snr) {
+    if (!isNum(rssi)) return { bars: 0, text: '-' };
+    let bars = rssi >= -90 ? 4 : rssi >= -105 ? 3 : rssi >= -118 ? 2 : 1;
+    if (isNum(snr)) { if (snr < -12) bars = 1; else if (snr < -7) bars = Math.min(bars, 2); }
+    return { bars, text: ['', 'Sangat lemah', 'Lemah', 'Cukup', 'Kuat'][bars] };
+  }
+
+  /* ---------- Status komponen TX dan RX ---------- */
+
+  const RAIN = { key: 'RAIN', fields: ['rain_today_mm'] };
+
+  /** 24 kotak jam bergulir (lama -> baru): jumlah paket, hilang, menyusul, dan gagal per sensor. */
+  function hourlyHealth(rows, now) {
+    const out = [];
+    for (let i = 23; i >= 0; i--) {
+      out.push({ from: now - (i + 1) * HOUR, to: now - i * HOUR, n: 0, lost: 0, late: 0, fail: { BME280: 0, DHT22: 0, BH1750: 0, RAIN: 0 } });
+    }
+    let prev = null;
+    for (const r of rows) {
+      const i = Math.min(23, Math.floor((r.t - (now - DAY)) / HOUR)); // RTC sedikit lebih cepat -> jam terakhir
+      if (i >= 0) {
+        const b = out[i];
+        b.n++;
+        if (isLate(r)) b.late++;
+        for (const s of [...SENSORS, RAIN]) if (sensorFailed(r, s)) b.fail[s.key]++;
+        if (prev !== null && isNum(r.seq) && r.seq > prev + 1) b.lost += r.seq - prev - 1;
+      }
+      if (isNum(r.seq)) prev = r.seq;
+    }
+    return out;
+  }
+
+  function median(list) {
+    if (!list.length) return null;
+    const a = list.slice().sort((x, y) => x - y), m = a.length >> 1;
+    return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+  }
+
+  /**
+   * Jam RTC TX dibanding jam server, dari 30 paket terakhir.
+   * Jeda terkecil dipakai karena jeda kirim hanya bisa menambah, tidak mengurangi.
+   */
+  function clockStatus(rows) {
+    const d = rows.slice(-30).filter((r) => isNum(r.rcv) && isNum(r.t)).map((r) => r.rcv - r.t);
+    if (!d.length) return { state: 'wait', offset: null };
+    const min = Math.min(...d);
+    if (min < -30 * 1000) return { state: 'fast', offset: min };
+    if (min > 2 * MIN) return { state: 'behind', offset: min };
+    return { state: 'ok', offset: min };
+  }
+
+  function shortDur(ms) {
+    const s = Math.round(Math.abs(ms) / 1000);
+    return s < 90 ? s + ' detik' : duration(Math.abs(ms));
+  }
+
+  /**
+   * Status TX, RX, dan server, DISIMPULKAN dari data yang masuk (alat tidak mengirim laporan status).
+   * state: ok | warn | crit | idle (tidak ada data terbaru) | wait (belum pernah ada paket) | na (tidak bisa dipantau)
+   * rows = baris 24 jam terakhir, urut waktu ukur.
+   */
+  function deviceStatus({ rows, latest, lastRcv, now, conn, error }) {
+    const wait = !latest;
+    const blind = wait && !!error; // halaman tidak bisa bertanya ke server, jadi keadaan alat tidak diketahui
+    const stale = !wait && isNum(lastRcv) && now - lastRcv > STALE_MS;
+    const L = latest || {};
+    const health = hourlyHealth(rows, now);
+    const strip = (f) => health.map((b) => ({ from: b.from, to: b.to, n: b.n, bad: f(b) }));
+    const failCount = (k) => health.reduce((s, b) => s + b.fail[k], 0);
+
+    // Tanpa data terbaru, status lama tidak boleh tampil seolah masih berlaku.
+    const settle = (c) => {
+      if (wait) return Object.assign(c, { state: blind ? 'idle' : 'wait', label: blind ? 'Tidak diketahui' : 'Belum ada data', detail: c.role });
+      if (stale) return Object.assign(c, { state: 'idle', label: 'Tidak ada data', detail: c.state === 'wait' ? c.role : 'Terakhir ' + c.label.toLowerCase() + ', ' + when(L.t, now) });
+      return c;
+    };
+    const sensor = (key, name, role, s, value, okLabel) => {
+      const bad = sensorFailed(L, s), n = failCount(key);
+      return settle({ key, name, role, state: bad ? 'warn' : 'ok', label: bad ? 'Gagal' : okLabel || 'Normal',
+        detail: value + (n ? ', ' + n.toLocaleString('id-ID') + ' gagal (24 jam)' : ''), strip: strip((b) => b.fail[key]) });
+    };
+
+    const ck = clockStatus(rows);
+    const sig = signalLevel(L.rssi, L.snr);
+    const [bme, dht, bh] = SENSORS;
+    const tx = [
+      sensor('BME280', 'BME280', 'Suhu, kelembapan, tekanan', bme,
+        fmt(L.temp_bme) + ' \u00b0C, ' + fmt(L.hum_bme, 0) + ' %RH, ' + fmt(L.pressure_hpa, 0) + ' hPa'),
+      sensor('DHT22', 'DHT22', 'Suhu dan kelembapan', dht, fmt(L.temp_dht) + ' \u00b0C, ' + fmt(L.hum_dht, 0) + ' %RH'),
+      sensor('BH1750', 'BH1750', 'Cahaya', bh, fmt(L.lux, 0) + ' lx'),
+      sensor('RAIN', 'Penakar hujan', 'Curah hujan', RAIN, fmt(L.rain_today_mm) + ' mm', 'Terbaca'),
+      settle({ key: 'RTC', name: 'RTC DS3231', role: 'Waktu ukur',
+        state: ck.state === 'ok' ? 'ok' : ck.state === 'wait' ? 'wait' : 'warn',
+        label: { ok: 'Normal', wait: 'Belum ada data', fast: 'Maju', behind: 'Terlambat' }[ck.state],
+        detail: ck.state === 'wait' ? '' : 'Selisih ' + shortDur(ck.offset) + ' dengan server' + (ck.state === 'behind' ? ', atau data susulan' : '') }),
+    ];
+
+    const lossHour = health[23].n + health[23].lost ? (health[23].lost / (health[23].n + health[23].lost)) * 100 : null;
+    const prompt = rows.slice(-60).filter((r) => !isLate(r)).map((r) => r.rcv - r.t);
+    const delay = median(prompt);
+    const late = rows.filter(isLate);
+    const catching = late.some((r) => now - r.rcv < STALE_MS);
+    const lateText = late.length ? late.length.toLocaleString('id-ID') + ' data susulan (24 jam)' : 'Tidak ada data susulan (24 jam)';
+    const lossy = isNum(lossHour) && lossHour > 2 * LOSS_LIMIT_PCT;
+    const rx = [
+      settle({ key: 'LORA', name: 'Radio LoRa', role: 'Penerima paket TX',
+        state: !isNum(L.rssi) ? 'na' : sig.bars <= 1 || lossy ? 'warn' : 'ok',
+        label: !isNum(L.rssi) ? 'Tidak dilaporkan' : lossy && sig.bars > 1 ? 'Paket hilang' : 'Sinyal ' + sig.text.toLowerCase(),
+        detail: fmt(L.rssi, 0) + ' dBm, SNR ' + fmt(L.snr) + ' dB' + (isNum(lossHour) ? ', hilang ' + fmt(lossHour, 0) + '% (1 jam)' : ''),
+        strip: strip((b) => b.lost) }),
+      settle({ key: 'WIFI', name: 'Wi-Fi', role: 'Koneksi internet', state: 'ok', label: 'Tersambung',
+        detail: isNum(delay) ? 'Jeda kirim ' + shortDur(Math.max(0, delay)) : 'Data diterima server',
+        strip: strip((b) => b.late) }),
+      settle({ key: 'QUEUE', name: 'Antrean kirim', role: 'Data tertunda saat Wi-Fi putus',
+        state: 'ok', label: catching ? 'Mengirim susulan' : 'Normal', detail: lateText }),
+      { key: 'SD', name: 'SD card', role: 'Cadangan data', state: 'na', label: 'Tidak dipantau', detail: 'Status kartu tidak dikirim RX' },
+    ];
+
+    const server = [
+      { key: 'DB', name: 'Database', role: 'Supabase', state: error ? 'crit' : conn ? 'ok' : 'wait',
+        label: error ? 'Gagal' : conn === 'sim' ? 'Simulasi' : conn ? 'Terhubung' : 'Menghubungkan',
+        detail: error ? 'Dicoba ulang tiap 30 detik' : rows.length.toLocaleString('id-ID') + ' paket (24 jam)' },
+      { key: 'PUSH', name: 'Pembaruan', role: 'Server ke halaman ini', state: conn === 'polling' ? 'warn' : conn ? 'ok' : 'wait',
+        label: conn === 'realtime' ? 'Realtime' : conn === 'polling' ? 'Tiap 30 detik' : conn === 'sim' ? 'Simulasi' : 'Menghubungkan',
+        detail: conn === 'polling' ? 'Realtime terputus' : 'Data baru tampil otomatis' },
+    ];
+
+    const overall = (list, okText) => {
+      if (blind) return { state: 'idle', label: 'Tidak diketahui' };
+      if (wait) return { state: 'wait', label: 'Belum ada data' };
+      if (stale) return { state: 'idle', label: 'Tidak ada data' };
+      const bad = list.filter((c) => c.state === 'warn' || c.state === 'crit').length;
+      return bad ? { state: 'warn', label: bad + ' gangguan' } : { state: 'ok', label: okText };
+    };
+    return {
+      wait, stale, signal: wait || stale ? { bars: 0, text: '-' } : sig, delay,
+      tx: Object.assign(overall(tx, 'Aktif'), { parts: tx }),
+      rx: Object.assign(overall(rx, 'Aktif'), { parts: rx }),
+      server: { state: error ? 'crit' : conn ? 'ok' : 'wait', label: error ? 'Gagal' : conn ? 'Aktif' : 'Menghubungkan', parts: server },
+    };
+  }
+
+  /** Nilai terkecil dan terbesar sebuah kolom. */
+  function minMax(rows, pick) {
+    let lo = Infinity, hi = -Infinity;
+    for (const r of rows) { const v = pick(r); if (isNum(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } }
+    return lo <= hi ? { lo, hi } : null;
+  }
+
+  /* ---------- Peringatan dan kejadian ---------- */
 
   /** Episode hujan lebat: baris berurutan dengan rain_rate_mmh > 20, jeda < 15 menit digabung. */
   function heavyRainEpisodes(rows) {
@@ -334,28 +522,28 @@
   function alerts({ rows, latest, lastRcv, now }) {
     const list = [];
     if (isNum(lastRcv) && now - lastRcv > STALE_MS) {
-      list.push({ level: 'crit', kind: 'stale', title: 'Tidak ada data masuk sejak ' + hhmm(lastRcv),
-        detail: 'Sudah ' + duration(now - lastRcv) + '. Gangguan bisa di TX, RX, atau Wi-Fi.', t: lastRcv });
+      list.push({ level: 'crit', kind: 'stale', title: 'Tidak ada data sejak ' + when(lastRcv, now),
+        detail: duration(now - lastRcv) + '. Periksa TX, RX, dan Wi-Fi.', t: lastRcv });
     }
     const eps = heavyRainEpisodes(rows);
     for (const e of eps.slice(-3).reverse()) {
       const ongoing = latest && isNum(latest.rain_rate_mmh) && latest.rain_rate_mmh > HEAVY_RAIN_MMH && latest.t === e.end;
       list.push({ level: 'crit', kind: 'rain',
-        title: (ongoing ? 'Hujan lebat berlangsung, ' : 'Hujan lebat, puncak ') + fmt(e.peak) + ' mm/jam',
-        detail: dayMonth(e.start) + ', ' + hhmm(e.start) + (e.end > e.start ? '\u2013' + hhmm(e.end) : '') + ' (batas 20 mm/jam)',
+        title: (ongoing ? 'Hujan lebat ' : 'Hujan lebat, puncak ') + fmt(e.peak) + ' mm/jam',
+        detail: dayMonth(e.start) + ', ' + hhmm(e.start) + (e.end > e.start ? '\u2013' + hhmm(e.end) : '') + '. Batas 20 mm/jam.',
         t: e.peakT });
     }
     const pk = analyzePackets(rows);
     if (pk.lossPct !== null && pk.lossPct > LOSS_LIMIT_PCT) {
-      list.push({ level: 'warn', kind: 'loss', title: 'Packet loss ' + fmt(pk.lossPct) + '% dalam 24 jam',
-        detail: pk.lost + ' paket hilang dari ' + (pk.received + pk.lost) + ' (batas 5%)', t: now });
+      list.push({ level: 'warn', kind: 'loss', title: 'Packet loss ' + fmt(pk.lossPct) + '% (24 jam)',
+        detail: pk.lost.toLocaleString('id-ID') + ' dari ' + (pk.received + pk.lost).toLocaleString('id-ID') + ' paket hilang. Batas 5%.', t: now });
     }
     if (latest) {
       for (const s of SENSORS) {
         if (sensorFailed(latest, s)) {
           const miss = s.fields.filter((f) => !isNum(latest[f])).join(', ');
-          list.push({ level: 'warn', kind: 'sensor', title: s.key + ' gagal terbaca',
-            detail: 'Paket terakhir (' + hhmm(latest.t) + ') tanpa nilai ' + miss, t: latest.t });
+          list.push({ level: 'warn', kind: 'sensor', title: s.key + ' gagal',
+            detail: 'Paket terakhir tanpa ' + miss, t: latest.t });
         }
       }
     }
@@ -363,14 +551,14 @@
   }
 
   /**
-   * Aktivitas dari data: TX restart, data menyusul masuk, koneksi pulih.
+   * Kejadian dari data: TX restart, data susulan, koneksi pulih.
    * rows = baris 24 jam terakhir (urut waktu ukur).
    */
   function activities(rows) {
     const ev = [];
     for (const r of analyzePackets(rows).restarts) {
       ev.push({ kind: 'restart', t: r.t, title: 'TX restart',
-        detail: 'seq ' + r.fromSeq.toLocaleString('id-ID') + ' \u2192 ' + r.toSeq.toLocaleString('id-ID') + ', diukur ' + hhmm(r.t) });
+        detail: 'No. ' + r.fromSeq.toLocaleString('id-ID') + ' \u2192 ' + r.toSeq.toLocaleString('id-ID') });
     }
     // data menyusul: kelompokkan baris terlambat menurut waktu terima
     const late = rows.filter(isLate).sort((a, b) => a.rcv - b.rcv);
@@ -385,8 +573,8 @@
       }
     }
     for (const x of groups) {
-      ev.push({ kind: 'late', t: x.lastRcv, title: x.count + ' data menyusul masuk',
-        detail: 'Diukur ' + hhmm(x.minT) + (x.maxT > x.minT ? '\u2013' + hhmm(x.maxT) : '') + ', diterima ' + hhmm(x.firstRcv) });
+      ev.push({ kind: 'late', t: x.lastRcv, title: x.count.toLocaleString('id-ID') + ' data susulan',
+        detail: 'Diukur ' + hhmm(x.minT) + (x.maxT > x.minT ? '\u2013' + hhmm(x.maxT) : '') });
     }
     // jeda penerimaan > 3 menit lalu data masuk lagi
     const byRcv = rows.slice().sort((a, b) => a.rcv - b.rcv);
@@ -397,7 +585,7 @@
         const backfill = late.some((r) => r.rcv >= at && r.rcv - at <= 2 * MIN);
         ev.push({ kind: backfill ? 'reconnect' : 'resume', t: at,
           title: backfill ? 'Koneksi pulih' : 'Data masuk lagi',
-          detail: 'Setelah ' + duration(gap) + ' tanpa data (' + hhmm(byRcv[i - 1].rcv) + '\u2013' + hhmm(at) + ')' });
+          detail: 'Terputus ' + duration(gap) + ' (' + hhmm(byRcv[i - 1].rcv) + '\u2013' + hhmm(at) + ')' });
       }
     }
     return ev.sort((a, b) => b.t - a.t);
@@ -445,10 +633,11 @@
 
   const api = {
     MIN, HOUR, DAY, LATE_MS, STALE_MS, HEAVY_RAIN_MMH, LOSS_LIMIT_PCT, SENSORS, NUM_FIELDS, CSV_COLS,
-    isNum, fmt, fmtDelta, hhmm, hhmmss, dayMonth, dateTime, csvTime, dayStart, dayKey, hourStart, ago, duration,
+    isNum, fmt, fmtDelta, hhmm, hhmmss, dayMonth, dateTime, csvTime, when, dayStart, dayKey, hourStart, ago, duration,
     rangeWindow, normalizeRow, isLate, pickTemp, pickHum, deltaSame,
     analyzePackets, hourlyRain, effectiveBucket, summarize, fillBuckets, totals, meanDiff,
     sensorFailed, sensorStatus, heavyRainEpisodes, alerts, activities, toCsv, dewPoint, heatIndex,
+    rainText, rainSince, gaugeScale, gaugePct, signalLevel, hourlyHealth, clockStatus, deviceStatus, minMax,
   };
   root.WSCalc = api;
   if (typeof module === 'object' && module.exports) module.exports = api;

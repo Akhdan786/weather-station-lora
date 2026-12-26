@@ -11,7 +11,7 @@ supabase-js 2.121.0 dimuat dari CDN jsDelivr dengan versi terkunci dan SRI.
 ```
 index.html, config.js        halaman dan konfigurasi (path relatif, siap GitHub Pages)
 css/style.css                gaya terang dan gelap
-js/calc.js                   perhitungan: paket hilang, restart, hujan per jam, peringatan, CSV
+js/calc.js                   perhitungan: paket hilang, hujan per jam, status TX/RX, peringatan, CSV
 js/sim.js                    generator data simulasi
 js/source.js                 sumber data Supabase dan simulasi
 js/app.js                    tampilan
@@ -64,9 +64,27 @@ Untuk mencoba secara lokal, cukup sajikan folder ini dengan server statis apa sa
 - Buka `.../?demo=1`, atau kosongkan `SUPABASE_URL`/`SUPABASE_PUBLISHABLE_KEY` di `config.js`.
 - Simulasi berisi 7 hari data: satu hujan lebat, paket hilang, satu TX restart, satu periode Wi-Fi putus
   yang datanya masuk menyusul, dan beberapa sensor gagal terbaca. Paket baru ditambahkan tiap 30–60 detik.
-- Mode ini selalu berlabel **"Data simulasi"** di bar atas dan di spanduk. File CSV-nya diberi awalan `SIMULASI_`.
+- Mode ini selalu berlabel **"Simulasi"** di bar atas dan **"Data simulasi"** di atas halaman. File CSV-nya diberi awalan `SIMULASI_`.
 - Jika Supabase gagal dihubungi, halaman **tidak** beralih ke simulasi diam-diam. Halaman menampilkan pesan
   error, mencoba lagi tiap 30 detik, dan memberi tautan untuk membuka simulasi secara sengaja.
+
+**Melihat node lain.** `.../?node=TEST` menampilkan data dengan `node_id` `TEST` (misalnya dari program tes RX),
+dengan label di bar atas. Halaman utama tetap hanya menampilkan `NODE_ID` dari `config.js`.
+
+## Status TX dan RX
+
+Alat tidak mengirim laporan status, jadi status **disimpulkan dari paket** (`deviceStatus` di `js/calc.js`):
+
+| Komponen | Dasar penilaian |
+|---|---|
+| BME280, DHT22, BH1750, penakar hujan | Kolomnya terisi atau `null` pada paket terakhir. Penakar yang macet tetap terbaca 0. |
+| RTC DS3231 | Selisih `received_at` dan `measured_at` pada 30 paket terakhir |
+| Radio LoRa | RSSI, SNR, dan paket hilang dalam 1 jam |
+| Wi-Fi dan antrean kirim | Data masih masuk, serta jumlah data susulan |
+| SD card | Tidak bisa disimpulkan dari paket, jadi selalu "Tidak dipantau" |
+
+Jika tidak ada paket lebih dari 3 menit, semua komponen menjadi "Tidak ada data". Dari data ini TX mati, RX mati,
+dan Wi-Fi putus tidak bisa dibedakan.
 
 ## 4. Cara uji
 
@@ -82,6 +100,8 @@ Isi tesnya:
 
 - `calc.test.mjs`: paket hilang dari lompatan seq, TX restart (seq turun), reset hujan pukul 00.00,
   nilai null, format id-ID, CSV, peringatan, aktivitas, dan isi data simulasi.
+- `device.test.mjs`: status komponen TX/RX (normal, gagal, belum ada data, data basi), jam RTC, mutu sinyal,
+  jejak 24 jam, dan hujan 1 jam terakhir.
 - `ingest.test.mjs`: Edge Function asli dengan PostgREST palsu. Mencakup 401, 400, 405, 413, data duplikat,
   satu data rusak di tengah kiriman, aturan `measured_at`, nilai di luar rentang, dan gangguan database (503).
 - `schema.test.mjs`: `schema.sql` dijalankan dua kali di Postgres (PGlite). Mencakup izin `anon` dan
@@ -112,6 +132,6 @@ Untuk menghapus data uji, jalankan di SQL Editor: `delete from public.readings w
   buka dasbor di komputer yang memakai WIB.
 - CSV memakai pemisah titik koma dan koma desimal, supaya langsung terbuka benar di Excel berbahasa Indonesia.
   Waktunya `measured_at_wib` dan `received_at_wib`.
-- Halaman membutuhkan internet untuk memuat ECharts, supabase-js, dan font Inter dari CDN. Jika ECharts
+- Halaman membutuhkan internet untuk memuat ECharts, supabase-js, dan font IBM Plex Sans dari CDN. Jika ECharts
   gagal dimuat, area grafik menampilkan pesan, sedangkan kartu dan tabel tetap berjalan.
 - Kontrak lengkap untuk firmware ada di [docs/API.md](docs/API.md).
