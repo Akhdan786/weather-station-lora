@@ -1,7 +1,7 @@
 /*
  * Weather Station LoRa - sumber data.
  * SupabaseSource dan SimSource punya antarmuka yang sama:
- *   latest(), lastReceived(), near(target, windowMs), summary(from, to, bucketSec),
+ *   latest(), lastReceived(), summary(from, to, bucketSec),
  *   page(from, to, {asc, offset, limit, columns}), all(from, to, columns, onProgress),
  *   subscribe(onChange, onConn), kind
  * Waktu masuk/keluar dalam ms; baris dinormalisasi oleh WSCalc.normalizeRow (t = ukur, rcv = terima).
@@ -66,14 +66,6 @@
     async lastReceived() {
       const d = await this.run(this.base('received_at,measured_at').order('received_at', { ascending: false }).limit(1));
       return d && d[0] ? Date.parse(d[0].received_at) : null;
-    }
-
-    /** Baris terakhir dengan measured_at di (target - windowMs, target]. */
-    async near(target, windowMs) {
-      const d = await this.run(this.base()
-        .lte('measured_at', iso(target)).gt('measured_at', iso(target - windowMs))
-        .order('measured_at', { ascending: false }).limit(1));
-      return d && d[0] ? C.normalizeRow(d[0]) : null;
     }
 
     async summary(from, to, bucketSec) {
@@ -161,13 +153,7 @@
       }
       return m;
     }
-    async near(target, windowMs) {
-      for (let i = this.rows.length - 1; i >= 0; i--) {
-        const r = this.rows[i];
-        if (r.t <= target) return r.t > target - windowMs ? r : null;
-      }
-      return null;
-    }
+
     inRange(from, to) { return this.rows.filter((r) => r.t >= from && r.t < to); }
     async summary(from, to, bucketSec) { return C.summarize(this.inRange(from, to), from, to, bucketSec); }
     async page(from, to, opts) {

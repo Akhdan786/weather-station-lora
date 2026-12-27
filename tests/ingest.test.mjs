@@ -25,7 +25,7 @@ const wib = (ms) => {
 const now = Date.now();
 const reading = (seq, ms = now - (100 - seq) * 45e3, extra = {}) => ({
   node_id: 'TEST', seq, measured_at: wib(ms),
-  temp_bme: 28.4, hum_bme: 78.1, pressure_hpa: 1008.6, temp_dht: 28.9, hum_dht: 75.2, lux: 12034,
+  temp_bme: 28.4, hum_bme: null, pressure_hpa: 1008.6, temp_dht: 28.9, hum_dht: 75.2, lux: 12034,
   dew_point: 24.3, heat_index: 32.9, rain_rate_mmh: 0, rain_today_mm: 3.2, rssi: -92, snr: 7.5, ...extra,
 });
 const post = (body, { token = 'token-uji-123', raw = false, method = 'POST' } = {}) => handler(new Request('http://x/functions/v1/ingest', {

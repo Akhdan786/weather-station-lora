@@ -46,7 +46,7 @@ wib() {
   printf '+07:00'
 }
 reading() { # reading <seq> <detik-lalu>
-  printf '{"node_id":"TEST","seq":%s,"measured_at":"%s","temp_bme":28.4,"hum_bme":78.1,"pressure_hpa":1008.6,"temp_dht":28.9,"hum_dht":75.2,"lux":12034,"dew_point":24.3,"heat_index":32.9,"rain_rate_mmh":0,"rain_today_mm":3.2,"rssi":-92,"snr":7.5}' "$1" "$(wib "$2")"
+  printf '{"node_id":"TEST","seq":%s,"measured_at":"%s","temp_bme":28.4,"hum_bme":null,"pressure_hpa":1008.6,"temp_dht":28.9,"hum_dht":75.2,"lux":12034,"dew_point":24.3,"heat_index":32.9,"rain_rate_mmh":0,"rain_today_mm":3.2,"rssi":-92,"snr":7.5}' "$1" "$(wib "$2")"
 }
 
 echo "Menguji $URL"

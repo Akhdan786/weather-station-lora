@@ -31,10 +31,16 @@ test('seq turun = TX restart, tidak dihitung hilang', () => {
   assert.equal(p.lost, 1);              // hanya seq 2 setelah restart
 });
 
-test('seq sama tidak dihitung hilang maupun restart', () => {
-  const p = C.analyzePackets([row(5, D0), row(5, D0 + 1000), row(6, D0 + 2000)]);
+test('seq sama dengan waktu ukur berbeda = TX restart, tidak dihitung hilang', () => {
+  const row = (seq, m) => ({ seq, t: D0 + m * MIN, rcv: D0 + m * MIN });
+  const rows = [row(24, 0), row(25, 1), row(1, 16), row(1, 17), row(1, 19)];
+  const p = C.analyzePackets(rows);
   assert.equal(p.lost, 0);
-  assert.equal(p.restarts.length, 0);
+  assert.equal(p.restarts.length, 3);
+  assert.deepEqual(C.activities(rows, D0 + 20 * MIN).filter((e) => e.kind === 'restart').map((e) => e.title), ['TX restart 3 kali']);
+  const warn = (now) => C.alerts({ rows, latest: null, lastRcv: null, now }).filter((x) => x.kind === 'restart').map((x) => x.title);
+  assert.deepEqual(warn(D0 + 20 * MIN), ['TX restart 3 kali dalam 1 jam']);
+  assert.deepEqual(warn(D0 + 100 * MIN), []); // sudah lewat 1 jam
 });
 
 test('hujan per jam: kenaikan rain_today_mm dan reset pukul 00.00', () => {
@@ -98,12 +104,71 @@ test('interval diperbesar agar ringkasan tidak melebihi 1000 baris', () => {
   assert.equal(C.effectiveBucket(D0, D0 + 7 * DAY, 1800), 1800);
 });
 
-test('suhu/kelembapan memakai BME280, atau DHT22 jika BME280 null; selisih memakai sensor yang sama', () => {
-  assert.deepEqual(C.pickTemp({ temp_bme: 28.4, temp_dht: 29 }), { v: 28.4, src: 'BME280' });
+test('suhu memakai BMP280, atau DHT22 jika BMP280 null', () => {
+  assert.deepEqual(C.pickTemp({ temp_bme: 28.4, temp_dht: 29 }), { v: 28.4, src: 'BMP280' });
   assert.deepEqual(C.pickTemp({ temp_bme: null, temp_dht: 29 }), { v: 29, src: 'DHT22' });
-  assert.deepEqual(C.pickHum({ hum_bme: null, hum_dht: null }), { v: null, src: null });
-  const d = C.deltaSame({ temp_bme: null, temp_dht: 29.0 }, { temp_bme: 27, temp_dht: 28.4 }, C.pickTemp);
-  assert.equal(Math.round(d * 10) / 10, 0.6);
+  assert.deepEqual(C.pickTemp({ temp_bme: null, temp_dht: null }), { v: null, src: null });
+});
+
+test('titik embun dan suhu terasa dihitung dari DHT22 bila TX tidak mengirimnya', () => {
+  const r = { temp_bme: 30, temp_dht: 30.4, hum_dht: 70, dew_point: null, heat_index: null };
+  assert.ok(Math.abs(C.pickDew(r) - C.dewPoint(30.4, 70)) < 1e-9);
+  assert.ok(Math.abs(C.pickHeat(r) - C.heatIndex(30.4, 70)) < 1e-9);
+  assert.equal(C.pickDew({ ...r, dew_point: 24 }), 24);
+  assert.equal(C.pickDew({ ...r, hum_dht: null, hum_bme: 80 }), null);
+  assert.equal(C.pickDew(null), null);
+});
+
+test('jendela grafik mengikuti data pertama dan merapatkan data yang masih pendek', () => {
+  const now = D0 + 20 * HOUR, w = C.rangeWindow('24h', now);
+  const mk = (from) => { const r = []; for (let t = from, s = 1; t <= now; t += 30e3) r.push({ seq: s++, t, rcv: t + 1000, temp_bme: 28 }); return r; };
+  const short = mk(now - 50 * MIN), a = C.fitWindow(w, C.summarize(short, w.from, w.to, 300), short, '24h', now);
+  assert.equal(a.viewFrom, now - 50 * MIN); // 19.10, kelipatan 10 menit
+  assert.deepEqual([a.barStep, C.fitWindow(w, [], [], '24h', now).barStep, C.fitWindow(w, [], [], '7d', now).barStep], [10 * MIN, HOUR, DAY]);
+  assert.equal(a.w.bucketSec, 120);
+  assert.equal(a.buckets.reduce((s, b) => s + b.n, 0), short.length);
+  const full = mk(w.from), b = C.fitWindow(w, C.summarize(full, w.from, w.to, 300), full, '24h', now);
+  assert.equal(b.viewFrom, w.from);
+  assert.equal(b.w.bucketSec, 300);
+  assert.equal(C.fitWindow(w, [], [], '24h', now).viewFrom, w.from);
+});
+
+test('hujan per 10 menit: jumlahnya sama dengan per jam', () => {
+  const pts = [0, 0, 0.5, 0.9, 0.9, 1.4].map((rain, i) => ({ t: D0 + i * 5 * MIN, rain }));
+  const s = (x) => Math.round(x.reduce((a, h) => a + (h.mm || 0), 0) * 100) / 100;
+  const ten = C.hourlyRain(pts, D0, D0 + HOUR, 10 * MIN);
+  assert.deepEqual(ten.slice(0, 3).map((h) => h.mm), [0, 0.9, 0.5]);
+  assert.equal(s(ten), s(C.hourlyRain(pts, D0, D0 + HOUR)));
+});
+
+test('hujan per hari: mengikuti hari WIB, jumlahnya sama dengan penghitung harian', () => {
+  const w = C.rangeWindow('7d', D0 + 10 * HOUR);
+  assert.equal(w.from, D0 - 6 * DAY);
+  const pts = [[-30, 2], [-25, 5], [-1, 5], [1, 0.4], [9, 3]].map(([h, rain]) => ({ t: D0 + h * HOUR, rain }));
+  const day = new Map(C.hourlyRain(pts, w.from, w.to, DAY).map((x) => [x.t, x.mm]));
+  assert.deepEqual([day.get(D0 - 2 * DAY), day.get(D0 - DAY), day.get(D0)], [5, 5, 3]);
+});
+
+test('paket per interval: langsung, susulan, hilang, dan interval kosong', () => {
+  const b = [{ t: D0 + 5 * MIN, n: 10, late: 2, lost: 1 }, { t: D0 + 50 * MIN, n: 4, late: 0, lost: 0 }, { t: D0 + 2.5 * HOUR, n: 3, late: 3, lost: 2 }];
+  assert.deepEqual(C.packetBars(b, D0, D0 + 2.9 * HOUR, HOUR), [
+    { t: D0, direct: 12, late: 2, lost: 1 }, { t: D0 + HOUR, direct: 0, late: 0, lost: 0 }, { t: D0 + 2 * HOUR, direct: 0, late: 3, lost: 2 }]);
+  assert.deepEqual(C.packetBars(b, D0 - DAY, D0 + 3 * HOUR, DAY).map((x) => x.direct + x.late + x.lost), [0, 20]);
+});
+
+test('perubahan 1 jam: dibanding median sekitar 1 jam sebelumnya, null bila tidak ada', () => {
+  const rows = [[-64, 20], [-60, 25], [-57, 21], [-30, 40], [0, 23.5]].map(([m, temp_bme]) => ({ t: D0 + m * MIN, temp_bme }));
+  const pick = (r) => r.temp_bme;
+  assert.equal(C.hourChange(rows, rows.at(-1), pick), 2.5);
+  assert.equal(C.hourChange(rows.slice(3), rows.at(-1), pick), null);
+  assert.equal(C.hourChange(rows, { t: D0, temp_bme: null }, pick), null);
+  assert.equal(C.hourChange(rows, null, pick), null);
+});
+
+test('kejadian: data mulai masuk setelah lama kosong', () => {
+  const now = D0 + 20 * HOUR, rows = [{ seq: 7, t: now - 10 * MIN, rcv: now - 10 * MIN }];
+  assert.deepEqual(C.activities(rows, now).map((e) => e.kind), ['start']);
+  assert.deepEqual(C.activities([{ seq: 1, t: now - DAY + MIN, rcv: now - DAY + MIN }], now), []);
 });
 
 test('format angka id-ID dan null', () => {
@@ -136,13 +201,19 @@ test('aktivitas: restart, data menyusul, koneksi pulih', () => {
 
 test('peringatan: hujan lebat, packet loss > 5%, sensor gagal, data basi', () => {
   const rows = [];
-  for (let i = 0; i < 20; i++) rows.push({ seq: i * (i < 10 ? 1 : 2), t: D0 + i * 45e3, rcv: D0 + i * 45e3, rain_rate_mmh: i === 5 ? 32 : 1, temp_bme: 26, hum_bme: 70, pressure_hpa: 1009, temp_dht: 26, hum_dht: 70, lux: 0 });
+  for (let i = 0; i < 20; i++) rows.push({ seq: i * (i < 10 ? 1 : 2), t: D0 + i * 45e3, rcv: D0 + i * 45e3, rain_rate_mmh: i === 5 || i >= 18 ? 32 : 1, temp_bme: 26, hum_bme: null, pressure_hpa: 1009, temp_dht: 26, hum_dht: 70, lux: 0 });
   const latest = { ...rows[19], temp_dht: null, hum_dht: null };
   const a = C.alerts({ rows, latest, lastRcv: rows[19].rcv, now: rows[19].rcv + 4 * MIN });
   const kinds = a.map((x) => x.kind).sort();
   assert.deepEqual(kinds, ['loss', 'rain', 'sensor', 'stale']);
   assert.match(a.find((x) => x.kind === 'stale').title, /^Tidak ada data sejak \d\d\.\d\d$/);
   assert.match(a.find((x) => x.kind === 'sensor').title, /DHT22/);
+  assert.match(a.find((x) => x.kind === 'sensor').detail, /suhu dan kelembapan/);
+  // hujan lebat yang sudah lewat menjadi kejadian, bukan peringatan
+  const dry = rows.map((r) => ({ ...r })); dry.slice(18).forEach((r) => { r.rain_rate_mmh = 1; });
+  const now = dry[19].rcv;
+  assert.ok(!C.alerts({ rows: dry, latest: dry[19], lastRcv: now, now }).some((x) => x.kind === 'rain'));
+  assert.deepEqual(C.activities(dry, now).filter((x) => x.kind === 'rain').map((x) => x.title), ['Hujan lebat, puncak 32,0 mm/jam']);
 });
 
 test('CSV: pemisah titik koma, koma desimal, null kosong', () => {
@@ -173,4 +244,17 @@ test('simulasi: 7 hari berisi hujan lebat, paket hilang, satu restart, data meny
   // paket live berikutnya
   const fresh = sim.advance(now + 2 * MIN);
   assert.ok(fresh.length >= 1);
+});
+
+test('sumbu y: data sempit tidak terpotong dan skalanya tidak terlalu rapat', () => {
+  assert.deepEqual(C.axisRange(1008.2, 1008.3, 4, 2), { min: 1006, max: 1010, interval: 2 });
+  assert.equal(C.axisRange(1000, 1009, 4, 2), null);
+  for (let lo = 1000; lo < 1004; lo += 0.1) {
+    for (let w = 0; w <= 4; w += 0.1) {
+      const r = C.axisRange(lo, lo + w, 4, 2);
+      if (r) assert.ok(r.min <= lo && r.max >= lo + w && r.max - r.min >= 4, lo + '..' + (lo + w));
+    }
+  }
+  const top = C.axisRange(97, 99.9, 10, 5, 100);
+  assert.deepEqual([top.min, top.max], [90, 100]);
 });

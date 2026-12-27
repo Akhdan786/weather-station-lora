@@ -25,14 +25,14 @@ di SD card. Jangan menulisnya di repo, di web, atau di log serial. Tidak perlu h
 | `node_id` | string | ya | ID node TX, 1–32 karakter `A-Z a-z 0-9 _ -`. Dasbor menampilkan `TX01`. |
 | `seq` | integer | ya | Nomor urut paket dari TX, naik 1 per paket yang dikirim TX (0 sampai 2147483647). Boleh kembali ke 0 setelah TX restart. |
 | `measured_at` | string | ya | Waktu ukur dari RTC DS3231 di TX, **ISO 8601 dengan zona**, contoh `2026-12-22T13:05:30+07:00`. |
-| `temp_bme` | number/null | tidak | Suhu BME280, °C |
-| `hum_bme` | number/null | tidak | Kelembapan BME280, %RH |
-| `pressure_hpa` | number/null | tidak | Tekanan BME280, hPa |
+| `temp_bme` | number/null | tidak | Suhu **BMP280**, °C. Nama field-nya tetap `temp_bme`. |
+| `hum_bme` | number/null | tidak | Kirim `null` atau hilangkan. BMP280 tidak mengukur kelembapan. |
+| `pressure_hpa` | number/null | tidak | Tekanan BMP280, hPa |
 | `temp_dht` | number/null | tidak | Suhu DHT22, °C |
-| `hum_dht` | number/null | tidak | Kelembapan DHT22, %RH |
+| `hum_dht` | number/null | tidak | Kelembapan DHT22, %RH. Satu-satunya sumber kelembapan. |
 | `lux` | number/null | tidak | Cahaya BH1750, lux |
-| `dew_point` | number/null | tidak | Titik embun, °C (dihitung di TX) |
-| `heat_index` | number/null | tidak | Heat index, °C (dihitung di TX) |
+| `dew_point` | number/null | tidak | Titik embun, °C (dihitung di TX dari DHT22) |
+| `heat_index` | number/null | tidak | Heat index, °C (dihitung di TX dari DHT22) |
 | `rain_rate_mmh` | number/null | tidak | Intensitas hujan, mm/jam |
 | `rain_today_mm` | number/null | tidak | Akumulasi hujan sejak 00.00 waktu RTC, mm. Direset ke 0 pada 00.00. |
 | `rssi` | number/null | tidak | RSSI paket LoRa yang diterima RX, dBm |
@@ -65,7 +65,7 @@ Satu data:
   "seq": 1532,
   "measured_at": "2026-12-22T13:05:30+07:00",
   "temp_bme": 28.4,
-  "hum_bme": 78.1,
+  "hum_bme": null,
   "pressure_hpa": 1008.6,
   "temp_dht": 28.9,
   "hum_dht": 75.2,
@@ -83,8 +83,8 @@ Kiriman susulan (array, maksimal 50), dengan DHT22 gagal terbaca pada data kedua
 
 ```json
 [
-  { "node_id": "TX01", "seq": 1533, "measured_at": "2026-12-22T13:06:12+07:00", "temp_bme": 28.4, "hum_bme": 78.0, "pressure_hpa": 1008.6, "temp_dht": 28.8, "hum_dht": 75.4, "lux": 11980, "dew_point": 24.3, "heat_index": 32.9, "rain_rate_mmh": 0, "rain_today_mm": 3.2, "rssi": -93, "snr": 7.0 },
-  { "node_id": "TX01", "seq": 1534, "measured_at": "2026-12-22T13:06:55+07:00", "temp_bme": 28.5, "hum_bme": 77.9, "pressure_hpa": 1008.5, "temp_dht": null, "hum_dht": null, "lux": 12102, "dew_point": 24.3, "heat_index": 33.0, "rain_rate_mmh": 0, "rain_today_mm": 3.2, "rssi": -91, "snr": 7.8 }
+  { "node_id": "TX01", "seq": 1533, "measured_at": "2026-12-22T13:06:12+07:00", "temp_bme": 28.4, "hum_bme": null, "pressure_hpa": 1008.6, "temp_dht": 28.8, "hum_dht": 75.4, "lux": 11980, "dew_point": 24.3, "heat_index": 32.9, "rain_rate_mmh": 0, "rain_today_mm": 3.2, "rssi": -93, "snr": 7.0 },
+  { "node_id": "TX01", "seq": 1534, "measured_at": "2026-12-22T13:06:55+07:00", "temp_bme": 28.5, "hum_bme": null, "pressure_hpa": 1008.5, "temp_dht": null, "hum_dht": null, "lux": 12102, "dew_point": null, "heat_index": null, "rain_rate_mmh": 0, "rain_today_mm": 3.2, "rssi": -91, "snr": 7.8 }
 ]
 ```
 
@@ -143,9 +143,13 @@ Contoh jawaban error:
 
 ## Catatan untuk firmware TX
 
+- Sensor suhu dan tekanan adalah **BMP280**, bukan BME280. Pakai library BMP280 (misalnya `Adafruit_BMP280`).
+  Library BME280 menolak BMP280 karena ID chip-nya berbeda (0x58, sedangkan BME280 0x60).
+- Kolom kelembapan BMP280 di paket LoRa diisi `nan`. RX mengubahnya menjadi `null`.
+- Titik embun dan heat index dihitung dari suhu dan kelembapan DHT22. Jika DHT22 gagal, isi keduanya `nan`.
 - `seq` naik 1 untuk **setiap paket yang dikirim**, termasuk paket yang tidak sampai ke RX. Dasbor menghitung
-  paket hilang dari lompatan `seq` (5 lalu 8 berarti 2 paket hilang). Jika `seq` turun, misalnya kembali ke 0,
-  dasbor mencatatnya sebagai TX restart dan tidak menghitungnya sebagai paket hilang.
+  paket hilang dari lompatan `seq` (5 lalu 8 berarti 2 paket hilang). Jika `seq` turun atau sama dengan sebelumnya
+  (misalnya kembali ke 0), dasbor mencatatnya sebagai TX restart dan tidak menghitungnya sebagai paket hilang.
 - `rain_today_mm` direset pada 00.00 waktu RTC. Dasbor menghitung hujan per jam dari kenaikan nilai ini,
   jadi nilai harus naik terus sepanjang hari.
 - Atur RTC DS3231 ke WIB (UTC+7) dan kirim `measured_at` dengan akhiran `+07:00`.
@@ -158,7 +162,7 @@ export DEVICE_TOKEN='isi-token-anda'   # jangan tulis token di file
 curl -i -X POST 'https://ftwbhrkoxlhmljtyspjk.supabase.co/functions/v1/clever-worker' \
   -H 'Content-Type: application/json' \
   -H "x-device-token: $DEVICE_TOKEN" \
-  --data-binary '{"node_id":"TEST","seq":1,"measured_at":"2026-12-22T13:05:30+07:00","temp_bme":28.4,"hum_bme":78.1,"pressure_hpa":1008.6,"rain_today_mm":0,"rssi":-92,"snr":7.5}'
+  --data-binary '{"node_id":"TEST","seq":1,"measured_at":"2026-12-22T13:05:30+07:00","temp_bme":28.4,"pressure_hpa":1008.6,"rain_today_mm":0,"rssi":-92,"snr":7.5}'
 ```
 
 Kiriman array:

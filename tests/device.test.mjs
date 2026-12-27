@@ -9,7 +9,7 @@ const S = require('../js/sim.js');
 
 const MIN = 60e3, HOUR = 3600e3, DAY = 86400e3;
 const NOW = Date.parse('2026-12-26T14:00:00+07:00');
-const pkt = (seq, t, extra = {}) => ({ seq, t, rcv: t + 2000, temp_bme: 28, hum_bme: 75, pressure_hpa: 1008, temp_dht: 28.3,
+const pkt = (seq, t, extra = {}) => ({ seq, t, rcv: t + 2000, temp_bme: 28, hum_bme: null, pressure_hpa: 1008, temp_dht: 28.3,
   hum_dht: 74, lux: 30000, rain_rate_mmh: 0, rain_today_mm: 0, rssi: -88, snr: 7, ...extra });
 const status = (rows, o = {}) => C.deviceStatus({ rows, latest: rows[rows.length - 1] || null,
   lastRcv: rows.length ? Math.max(...rows.map((r) => r.rcv)) : null, now: NOW, conn: 'realtime', error: null, ...o });
@@ -38,14 +38,14 @@ test('data basi: status lama tidak tampil sebagai normal', () => {
   assert.equal(s.stale, true);
   assert.equal(s.tx.state, 'idle');
   assert.ok(![...s.tx.parts, ...s.rx.parts].some((p) => p.state === 'ok'));
-  assert.match(part(s.tx, 'BME280').detail, /Terakhir normal, 13\.50/);
+  assert.match(part(s.tx, 'BMP280').detail, /Terakhir normal, 13\.50/);
   assert.equal(s.signal.bars, 0);
 });
 
 test('data basi dari hari lain menyebut tanggalnya', () => {
   const t = NOW - 3 * DAY, r = pkt(1, t);
   const s = C.deviceStatus({ rows: [], latest: r, lastRcv: r.rcv, now: NOW, conn: 'realtime', error: null });
-  assert.match(part(s.tx, 'BME280').detail, /23 Des, 14\.00/);
+  assert.match(part(s.tx, 'BMP280').detail, /23 Des, 14\.00/);
   assert.equal(part(s.tx, 'RTC').detail, 'Waktu ukur');
   const a = C.alerts({ rows: [], latest: r, lastRcv: r.rcv, now: NOW })[0];
   assert.match(a.title, /23 Des, 14\.00/);
@@ -55,7 +55,7 @@ test('data basi dari hari lain menyebut tanggalnya', () => {
 test('sensor gagal ditandai hanya pada komponennya', () => {
   const s = status([pkt(1, NOW - 60e3), pkt(2, NOW - 10e3, { lux: null })]);
   assert.equal(part(s.tx, 'BH1750').state, 'warn');
-  assert.equal(part(s.tx, 'BME280').state, 'ok');
+  assert.equal(part(s.tx, 'BMP280').state, 'ok');
   assert.equal(s.tx.label, '1 gangguan');
 });
 
@@ -103,23 +103,51 @@ test('keterangan hujan mengikuti intensitas', () => {
   assert.equal(C.rainText(null), 'Penakar hujan gagal');
 });
 
-test('hujan 1 jam terakhir: kenaikan, reset 00.00, dan nilai kosong', () => {
-  const at = (iso, mm) => ({ t: Date.parse('2026-12-' + iso + ':00+07:00'), rain_today_mm: mm });
-  const from = (iso) => Date.parse('2026-12-' + iso + ':00+07:00');
-  assert.equal(C.rainSince([at('26T12:50', 3), at('26T13:10', 4), at('26T13:20', null), at('26T13:50', 5.5)], from('26T13:00')), 2.5);
-  assert.equal(C.rainSince([at('25T23:40', 8), at('25T23:55', 9), at('26T00:05', 0.5)], from('25T23:30')), 1.5);
-  assert.equal(C.rainSince([at('26T13:10', 4), at('26T13:40', 1)], from('26T13:00')), 1);
-  assert.equal(C.rainSince([], 0), null);
-  assert.equal(C.rainSince([at('26T13:10', 4)], from('26T13:00')), null);
-});
-
-test('skala gauge: biasa, melebar, dan tekanan di dataran tinggi', () => {
-  assert.deepEqual(C.gaugeScale('pres', 1009), { lo: 980, hi: 1040 });
-  assert.deepEqual(C.gaugeScale('pres', 924), { lo: 890, hi: 950 });
-  assert.deepEqual(C.gaugeScale('rain', 30), { lo: 0, hi: 100 });
-  assert.deepEqual(C.gaugeScale('rain', 130), { lo: 0, hi: 200 });
-  assert.deepEqual(C.gaugeScale('temp', null), { lo: 0, hi: 50 });
+test('skala alat ukur: biasa, melebar, dan tekanan di dataran tinggi', () => {
+  const range = (kind, v) => { const s = C.gaugeScale(kind, v); return [s.lo, s.hi]; };
+  assert.deepEqual(range('pres', 1009), [980, 1040]);
+  assert.deepEqual(range('pres', 924), [890, 950]);
+  assert.deepEqual(range('rate', 30), [0, 50]);
+  assert.deepEqual(range('rate', 130), [0, 200]);
+  assert.deepEqual(range('temp', null), [0, 50]);
+  assert.deepEqual(range('rssi', -20), [-130, -10]);
   assert.equal(C.gaugePct(25, { lo: 0, hi: 50 }), 50);
   assert.equal(C.gaugePct(-5, { lo: 0, hi: 50 }), 0);
   assert.equal(C.gaugePct(900, { lo: 0, hi: 500 }), 100);
+});
+
+test('skala cahaya logaritmik: gelap, ruangan, dan matahari sama-sama terbaca', () => {
+  const s = C.gaugeScale('lux', 0);
+  assert.equal(C.gaugePct(0, s), 0);
+  assert.equal(Math.round(C.gaugePct(100, s)), 40);
+  assert.equal(C.gaugePct(120000, s), 100);
+  assert.deepEqual(C.gaugeTicks(s).filter((t) => t.label).map((t) => t.label), ['1', '10', '100', '1k', '10k', '100k']);
+});
+
+test('garis skala: angka di ujung dan urut dari 0 sampai 100 persen', () => {
+  for (const kind of ['temp', 'hum', 'pres', 'rate', 'lux', 'rssi']) {
+    const t = C.gaugeTicks(C.gaugeScale(kind, null));
+    assert.ok(t[0].label && t[t.length - 1].label, kind);
+    assert.equal(Math.round(t[0].pct), 0);
+    assert.equal(Math.round(t[t.length - 1].pct), 100);
+    for (let i = 1; i < t.length; i++) assert.ok(t[i].pct > t[i - 1].pct, kind);
+  }
+});
+
+test('BMP280 tanpa kelembapan tetap normal; gagal hanya bila suhu atau tekanan kosong', () => {
+  const ok = status([pkt(1, NOW - 60e3), pkt(2, NOW - 10e3)]);
+  assert.equal(part(ok.tx, 'BMP280').state, 'ok');
+  assert.equal(part(ok.tx, 'BMP280').detail, 'Suhu dan tekanan');
+  const bad = status([pkt(1, NOW - 60e3), pkt(2, NOW - 10e3, { pressure_hpa: null })]);
+  assert.equal(part(bad.tx, 'BMP280').state, 'warn');
+  assert.equal(part(bad.tx, 'BMP280').detail, 'Gagal 1 dari 2 paket');
+  assert.deepEqual(C.alerts({ rows: [], latest: pkt(1, NOW), lastRcv: NOW, now: NOW }), []);
+});
+
+test('interval paket: paket hilang dan restart tidak mengubah hasil', () => {
+  const at = (...x) => x.map(([seq, s]) => ({ seq, t: NOW + s * 1000 }));
+  assert.equal(C.packetInterval(at([1, 0], [2, 30], [5, 120], [6, 150])), 30e3);
+  assert.equal(C.packetInterval(at([80, 0], [81, 30], [0, 200], [1, 230])), 30e3);
+  assert.equal(C.packetInterval(at([1, 0])), null);
+  assert.equal(C.packetInterval([]), null);
 });

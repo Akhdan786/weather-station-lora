@@ -37,7 +37,7 @@ function Get-Wib([int]$SecondsAgo) {
   return [DateTime]::UtcNow.AddHours(7).AddSeconds(-$SecondsAgo).ToString('yyyy-MM-ddTHH:mm:ss', [Globalization.CultureInfo]::InvariantCulture) + '+07:00'
 }
 function New-Reading([int]$Seq, [int]$SecondsAgo) {
-  return ('{{"node_id":"TEST","seq":{0},"measured_at":"{1}","temp_bme":28.4,"hum_bme":78.1,"pressure_hpa":1008.6,' +
+  return ('{{"node_id":"TEST","seq":{0},"measured_at":"{1}","temp_bme":28.4,"hum_bme":null,"pressure_hpa":1008.6,' +
     '"temp_dht":28.9,"hum_dht":75.2,"lux":12034,"dew_point":24.3,"heat_index":32.9,"rain_rate_mmh":0,' +
     '"rain_today_mm":3.2,"rssi":-92,"snr":7.5}}') -f $Seq, (Get-Wib $SecondsAgo)
 }

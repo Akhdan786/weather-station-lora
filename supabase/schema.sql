@@ -32,6 +32,9 @@ create table if not exists public.readings (
 );
 
 comment on table public.readings is 'Paket sensor dari node TX (via RX LoRa). Kolom sensor null = sensor gagal terbaca.';
+comment on column public.readings.temp_bme is 'Suhu BMP280 (nama kolom mengikuti firmware RX)';
+comment on column public.readings.hum_bme is 'Selalu null: BMP280 tidak mengukur kelembapan';
+comment on column public.readings.pressure_hpa is 'Tekanan BMP280';
 comment on column public.readings.measured_at is 'Waktu pengukuran dari RTC DS3231 di TX';
 comment on column public.readings.received_at is 'Waktu data masuk ke server (now())';
 
@@ -81,7 +84,7 @@ create policy "readings_select_anon"
 -- Merangkum data per interval agar 7 hari muat dalam satu request (< 1000 baris).
 -- Interval otomatis diperbesar jika hasilnya akan melebihi 1000 baris.
 -- lost/restarts dihitung dari lompatan seq: seq naik > 1 = paket hilang,
--- seq turun = TX restart (tidak dihitung hilang).
+-- seq turun atau sama = TX restart (tidak dihitung hilang).
 drop function if exists public.readings_summary(text, timestamptz, timestamptz, integer);
 
 create function public.readings_summary(
@@ -145,7 +148,7 @@ as $$
        filter (where s.rain_today_mm is not null))[1])::numeric, 2)::double precision as rain_today_last,
     round(max(s.rain_rate_mmh)::numeric, 2)::double precision as rain_rate_max,
     coalesce(sum(case when s.seq > s.prev_seq + 1 then s.seq - s.prev_seq - 1 else 0 end), 0)::integer as lost,
-    (count(*) filter (where s.seq < s.prev_seq))::integer as restarts,
+    (count(*) filter (where s.seq <= s.prev_seq))::integer as restarts,
     (count(*) filter (where s.received_at - s.measured_at > interval '5 minutes'))::integer as late
   from src s
   cross join params p

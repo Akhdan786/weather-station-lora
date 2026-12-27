@@ -41,8 +41,9 @@
     };
 
     const r10 = (t) => Math.round(t / (10 * MIN)) * 10 * MIN;
+    const INTERVAL = 30 * 1000, TIP_MM = 0.173; // sama dengan firmware TX
     const events = {
-      heavyRain: { start: r10(t0 - 6 * HOUR), dur: 75 * MIN, peak: 46 },
+      heavyRain: { start: r10(t0 - 6 * HOUR), dur: 75 * MIN, peak: 60 },
       lightRains: [
         { start: C.dayStart(t0 - 3 * DAY) + 16 * HOUR, dur: 60 * MIN, peak: 6 },
         { start: C.dayStart(t0 - 5 * DAY) + 15 * HOUR, dur: 90 * MIN, peak: 3.5 },
@@ -82,10 +83,21 @@
 
     let t = t0 - 7 * DAY;
     let seq = 4000 + Math.floor(rnd() * 500);
-    let rainAcc = 0;
+    let rainAcc = 0;      // hujan yang belum menjadi satu tip
+    let tipsToday = 0;
+    let tipTimes = [];    // tip dalam 60 menit terakhir
     let rainDay = C.dayKey(t);
     let restarted = false;
     const rows = [];
+
+    // Hujan (tipping bucket), jumlah harian reset pada 00.00 WIB
+    function addRain(tm) {
+      const dk = C.dayKey(tm);
+      if (dk !== rainDay) { rainDay = dk; tipsToday = 0; }
+      rainAcc += (rainRate(tm) * INTERVAL) / HOUR;
+      while (rainAcc >= TIP_MM) { rainAcc -= TIP_MM; tipsToday++; tipTimes.push(tm); }
+      tipTimes = tipTimes.filter((x) => x > tm - HOUR);
+    }
 
     function makePacket(tm) {
       const h = hourOf(tm);
@@ -102,36 +114,29 @@
         lux = sun * 72000 * cloud * (1 - 0.85 * inf);
       }
 
-      // hujan (tipping bucket 0,2 mm), reset pada 00.00 WIB
-      const dk = C.dayKey(tm);
-      if (dk !== rainDay) { rainDay = dk; rainAcc = 0; }
-      const rate = rainRate(tm);
-      rainAcc += rate * (45 / 3600);
-      const rainToday = Math.floor(rainAcc / 0.2 + 1e-9) * 0.2;
-
       const pkt = {
         node_id: nodeId,
         seq,
         t: tm,
-        temp_bme: round(tempTrue + 0.05 * gauss(), 2),
-        hum_bme: round(clamp(humTrue + 0.3 * gauss(), 0, 100), 1),
-        pressure_hpa: round(pres + 0.08 * gauss(), 1),
+        temp_bme: round(tempTrue + 0.05 * gauss(), 2), // BMP280
+        hum_bme: null,                                 // BMP280 tidak mengukur kelembapan
+        pressure_hpa: round(pres + 0.08 * gauss(), 2),
         temp_dht: round(tempTrue + 0.4 + 0.15 * gauss(), 1),
         hum_dht: round(clamp(humTrue - 2.5 + 0.6 * gauss(), 0, 100), 1),
-        lux: Math.round(clamp(lux * (1 + 0.03 * gauss()), 0, 65535)),
-        rain_rate_mmh: rate > 0.05 ? round(rate * (1 + 0.05 * gauss()), 1) : 0,
-        rain_today_mm: round(rainToday, 1),
+        lux: round(clamp(lux * (1 + 0.03 * gauss()), 0, 65535), 2),
+        rain_rate_mmh: round(tipTimes.length * TIP_MM, 3), // jumlah 60 menit terakhir
+        rain_today_mm: round(tipsToday * TIP_MM, 3),
         rssi: Math.round(-93 + 2 * gauss() - 5 * inf),
         snr: round(7 + 1.5 * gauss() - 3 * inf, 1),
       };
       // kegagalan sensor
       if (rnd() < 0.006) { pkt.temp_dht = null; pkt.hum_dht = null; }
-      if (rnd() < 0.001) { pkt.temp_bme = null; pkt.hum_bme = null; pkt.pressure_hpa = null; }
+      if (rnd() < 0.001) { pkt.temp_bme = null; pkt.pressure_hpa = null; }
       if (tm >= events.luxFail.start && tm < events.luxFail.start + events.luxFail.dur) pkt.lux = null;
 
-      const tT = pkt.temp_bme ?? pkt.temp_dht, hT = pkt.hum_bme ?? pkt.hum_dht;
-      pkt.dew_point = round(C.dewPoint(tT, hT), 1);
-      pkt.heat_index = round(C.heatIndex(tT, hT), 1);
+      const tT = pkt.temp_dht, hT = pkt.hum_dht;
+      pkt.dew_point = round(C.dewPoint(tT, hT), 2);
+      pkt.heat_index = round(C.heatIndex(tT, hT), 2);
 
       // waktu terima: normalnya 1-3 detik; saat Wi-Fi putus masuk menyusul setelah tersambung
       const w = events.wifiDown;
@@ -156,15 +161,10 @@
         return null;
       }
       const lossP = 0.012 + 0.05 * (rainRate(tm) > 20 ? 1 : 0);
+      addRain(tm); // juga saat paket hilang
       const pkt = rnd() < lossP ? null : makePacket(tm);
-      if (!pkt) {
-        // tetap hitung hujan untuk paket yang hilang agar akumulasi benar
-        const dk = C.dayKey(tm);
-        if (dk !== rainDay) { rainDay = dk; rainAcc = 0; }
-        rainAcc += rainRate(tm) * (45 / 3600);
-      }
       seq++;
-      t = tm + (30 + Math.floor(rnd() * 31)) * 1000;
+      t = tm + INTERVAL;
       return pkt;
     }
 

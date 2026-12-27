@@ -63,13 +63,53 @@ Untuk mencoba secara lokal, cukup sajikan folder ini dengan server statis apa sa
 
 - Buka `.../?demo=1`, atau kosongkan `SUPABASE_URL`/`SUPABASE_PUBLISHABLE_KEY` di `config.js`.
 - Simulasi berisi 7 hari data: satu hujan lebat, paket hilang, satu TX restart, satu periode Wi-Fi putus
-  yang datanya masuk menyusul, dan beberapa sensor gagal terbaca. Paket baru ditambahkan tiap 30–60 detik.
-- Mode ini selalu berlabel **"Simulasi"** di bar atas dan **"Data simulasi"** di atas halaman. File CSV-nya diberi awalan `SIMULASI_`.
+  yang datanya masuk menyusul, dan beberapa sensor gagal terbaca. Paket baru ditambahkan tiap 30 detik.
+- Mode ini selalu berlabel **"Simulasi"** di bar atas dan **"Data simulasi"** di atas kartu. File CSV-nya diberi awalan `SIMULASI_`.
 - Jika Supabase gagal dihubungi, halaman **tidak** beralih ke simulasi diam-diam. Halaman menampilkan pesan
   error, mencoba lagi tiap 30 detik, dan memberi tautan untuk membuka simulasi secara sengaja.
 
 **Melihat node lain.** `.../?node=TEST` menampilkan data dengan `node_id` `TEST` (misalnya dari program tes RX),
 dengan label di bar atas. Halaman utama tetap hanya menampilkan `NODE_ID` dari `config.js`.
+
+## Susunan halaman
+
+| Bagian | Isi |
+|---|---|
+| Menu kiri | Bagian halaman, lalu status TX, RX, dan server. Di HP menjadi laci. |
+| Kartu | Nilai paket terakhir, alat ukur, dan perubahan terhadap 1 jam sebelumnya |
+| Grafik | Satu parameter per tab. Suhu menampilkan BMP280 dan DHT22 sekaligus. |
+| Rentang 24 jam | Nilai terkecil dan terbesar tiap parameter |
+| Hujan dan paket | Curah hujan, bagian paket langsung/susulan/hilang, dan paket per jam |
+| Data terbaru | Seluruh isi paket terakhir, dengan susunan halaman lokal di TX |
+| Tabel data | Baris mentah dan unduhan CSV |
+| Panel kanan | Notifikasi, kejadian, dan komponen TX/RX. Di layar sempit pindah ke atas tabel. |
+
+Pilihan "Hari ini", "24 jam", dan "7 hari" berlaku untuk grafik, hujan, paket, tabel, dan CSV. Diagram batang
+memakai satu batang per jam, per hari pada rentang 7 hari, atau per 10 menit jika datanya masih kurang dari 4 jam.
+Rentang 7 hari berarti hari ini dan 6 hari kalender sebelumnya, supaya jumlah hujan per hari utuh.
+
+**Data terbaru** dikelompokkan per sensor seperti halaman lokal di TX (`192.168.4.1`). Tombol **Salin** menyalinnya
+sebagai teks.
+
+- **Jumlah tip** dihitung dari `rain_today_mm` dibagi `RAIN_MM_PER_TIP` di `config.js`. Ubah angka itu jika kalibrasi
+  di firmware TX berubah.
+- **Interval** dan **Paket berikut** diperkirakan dari jarak antarpaket terakhir.
+- GPIO, mode reed, tip tanpa RTC, dan jumlah paket terkirim hanya ada di halaman TX, karena tidak dikirim ke server.
+
+**Alat ukur.** Zona merah berarti hujan di atas 20 mm/jam atau sinyal di bawah −118 dBm. Skala cahaya logaritmik
+(1 sampai 100k lux), supaya ruangan gelap dan matahari terik sama-sama terbaca.
+
+## Sensor
+
+| Sensor | Yang diukur | Kolom |
+|---|---|---|
+| BMP280 | Suhu dan tekanan | `temp_bme`, `pressure_hpa` |
+| DHT22 | Suhu pembanding dan kelembapan | `temp_dht`, `hum_dht` |
+| BH1750 | Cahaya | `lux` |
+| Penakar hujan | Curah hujan | `rain_today_mm`, `rain_rate_mmh` |
+
+Nama kolom `temp_bme` dipertahankan karena dikirim firmware RX dan sudah dipakai tabel Supabase. Kolom `hum_bme`
+selalu `null`, karena BMP280 tidak mengukur kelembapan. Di CSV, suhu BMP280 bernama `temp_bmp`.
 
 ## Status TX dan RX
 
@@ -77,7 +117,7 @@ Alat tidak mengirim laporan status, jadi status **disimpulkan dari paket** (`dev
 
 | Komponen | Dasar penilaian |
 |---|---|
-| BME280, DHT22, BH1750, penakar hujan | Kolomnya terisi atau `null` pada paket terakhir. Penakar yang macet tetap terbaca 0. |
+| BMP280, DHT22, BH1750, penakar hujan | Kolomnya terisi atau `null` pada paket terakhir. Penakar yang macet tetap terbaca 0. |
 | RTC DS3231 | Selisih `received_at` dan `measured_at` pada 30 paket terakhir |
 | Radio LoRa | RSSI, SNR, dan paket hilang dalam 1 jam |
 | Wi-Fi dan antrean kirim | Data masih masuk, serta jumlah data susulan |
@@ -98,10 +138,10 @@ npm test
 
 Isi tesnya:
 
-- `calc.test.mjs`: paket hilang dari lompatan seq, TX restart (seq turun), reset hujan pukul 00.00,
+- `calc.test.mjs`: paket hilang dari lompatan seq, TX restart (seq turun atau sama), reset hujan pukul 00.00, hujan dan paket per hari,
   nilai null, format id-ID, CSV, peringatan, aktivitas, dan isi data simulasi.
 - `device.test.mjs`: status komponen TX/RX (normal, gagal, belum ada data, data basi), jam RTC, mutu sinyal,
-  jejak 24 jam, dan hujan 1 jam terakhir.
+  jejak 24 jam, skala alat ukur, dan interval paket.
 - `ingest.test.mjs`: Edge Function asli dengan PostgREST palsu. Mencakup 401, 400, 405, 413, data duplikat,
   satu data rusak di tengah kiriman, aturan `measured_at`, nilai di luar rentang, dan gangguan database (503).
 - `schema.test.mjs`: `schema.sql` dijalankan dua kali di Postgres (PGlite). Mencakup izin `anon` dan
@@ -132,6 +172,6 @@ Untuk menghapus data uji, jalankan di SQL Editor: `delete from public.readings w
   buka dasbor di komputer yang memakai WIB.
 - CSV memakai pemisah titik koma dan koma desimal, supaya langsung terbuka benar di Excel berbahasa Indonesia.
   Waktunya `measured_at_wib` dan `received_at_wib`.
-- Halaman membutuhkan internet untuk memuat ECharts, supabase-js, dan font IBM Plex Sans dari CDN. Jika ECharts
+- Halaman membutuhkan internet untuk memuat ECharts, supabase-js, dan font Inter dari CDN. Jika ECharts
   gagal dimuat, area grafik menampilkan pesan, sedangkan kartu dan tabel tetap berjalan.
 - Kontrak lengkap untuk firmware ada di [docs/API.md](docs/API.md).
