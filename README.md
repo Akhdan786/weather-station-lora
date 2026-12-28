@@ -6,6 +6,9 @@ Halaman ini memuat data 24 jam dari Supabase sekali, lalu menambahkan setiap dat
 mengambil ulang. Jika Realtime putus, baris baru diambil tiap 30 detik. Tab yang tidak dilihat lebih dari 1 menit
 berhenti memakai kuota, lalu menyusul saat dibuka lagi.
 
+Tombol **Reset** memulai tampilan dari nol di browser yang menekannya. Data di Supabase tidak dihapus, dan
+**Tampilkan semua** mengembalikannya.
+
 Halaman ini memakai HTML, CSS, dan JavaScript biasa, tanpa build step. ECharts 5.6.0 dan
 supabase-js 2.121.0 dimuat dari CDN jsDelivr dengan versi terkunci dan SRI.
 

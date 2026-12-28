@@ -115,7 +115,7 @@ main { display: flex; flex-direction: column; gap: 24px; padding: 20px 24px 28px
 .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-bottom: 14px; padding: 0 4px; }
 h1 { font-size: 16px; }
 h1 a { display: inline-block; margin-left: 12px; font-weight: 400; font-size: 14px; }
-.range { margin-left: auto; }
+.head-act { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 .range select { appearance: none; border: 0; border-radius: 8px; padding: 4px 24px 4px 8px; color: var(--ink);
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%238a8a90' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.7 3 3 3-3'/%3E%3C/svg%3E") no-repeat right 6px center / 13px; }
 .range select:hover { background-color: var(--hover); }

@@ -102,13 +102,16 @@
           <div class="head">
             <h1 id="cond">Memuat data</h1>
             <span class="meta" id="nowTime"></span>
-            <label class="range"><span class="sr">Rentang waktu</span>
-              <select id="rangeSel">
-                <option value="today">Hari ini</option>
-                <option value="24h">24 jam</option>
-                <option value="7d">7 hari</option>
-              </select>
-            </label>
+            <div class="head-act">
+              <label class="range"><span class="sr">Rentang waktu</span>
+                <select id="rangeSel">
+                  <option value="today">Hari ini</option>
+                  <option value="24h">24 jam</option>
+                  <option value="7d">7 hari</option>
+                </select>
+              </label>
+              <button type="button" class="btn" id="resetBtn" hidden>Reset</button>
+            </div>
           </div>
           <div class="cards" id="cards"></div>
         </section>

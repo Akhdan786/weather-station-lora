@@ -30,7 +30,10 @@
   const HIDE_MS = 60 * 1000; // tab tidak dilihat selama ini: berhenti memperbarui
   const RANGE_TEXT = { today: 'Hari ini', '24h': '24 jam', '7d': '7 hari' };
 
+  const RESET_KEY = 'ws-reset-' + (DEMO ? 'demo' : cfg.NODE_ID);
+
   const state = {
+    reset: readReset(),     // {t, at}: hanya data yang diukur sejak t yang ditampilkan; at = saat tombol ditekan
     range: readPref('ws-range', ['today', '24h', '7d'], '24h'),
     param: readPref('ws-param', ['temp', 'hum', 'pres', 'lux', 'rssi'], 'temp'),
     status: 'loading',      // loading | ready | empty | error
@@ -51,6 +54,12 @@
 
   function readPref(key, allowed, dflt) {
     try { const v = localStorage.getItem(key); return allowed.includes(v) ? v : dflt; } catch (e) { return dflt; }
+  }
+  function readReset() {
+    try {
+      const r = JSON.parse(localStorage.getItem(RESET_KEY)), now = Date.now();
+      return r && C.isNum(r.t) && C.isNum(r.at) && r.at <= now && r.t > now - 7 * DAY ? r : null;
+    } catch (e) { return null; }
   }
   function writePref(key, v) { try { localStorage.setItem(key, v); } catch (e) { /* abaikan */ } }
 
@@ -81,16 +90,20 @@
     try {
       if (src.sync) await src.sync();
       const now = Date.now();
-      const w = C.rangeWindow(state.range, now);
-      const from24 = now - DAY;
-      const [latest, lastRcv, buckets, rows24, table] = await Promise.all([
+      const w = C.rangeWindow(state.range, now), cut = state.reset ? state.reset.t : 0;
+      const from24 = Math.max(now - DAY, cut), shortened = cut > w.from;
+      w.from = Math.max(w.from, cut);
+      const [last, lastRcv, buckets, rows24, table] = await Promise.all([
         src.latest(),
         src.lastReceived(),
         src.summary(w.from, w.to, w.bucketSec),
         src.all(from24, now + 10 * MIN),
         src.page(w.from, w.to, { asc: false, offset: state.tablePage * TABLE_PAGE, limit: TABLE_PAGE + 1 }),
       ]);
-      state.data = { now, range: state.range, latest, lastRcv, rows24, table, ...C.fitWindow(w, buckets, rows24, state.range, now) };
+      const latest = last && last.t >= cut ? last : null;
+      const view = C.fitWindow(w, buckets, rows24, state.range, now);
+      if (shortened) view.viewFrom = C.slotStart(view.viewFrom, view.barStep); // sumbu waktu mulai di jam yang bulat
+      state.data = { now, range: state.range, latest, lastRcv, rows24, table, ...view };
       state.status = latest ? 'ready' : 'empty';
       state.error = null;
     } catch (e) {
@@ -133,6 +146,7 @@
     state.stale = isStale(d);
     $('main').classList.toggle('is-empty', !(d && d.buckets.length) && state.status !== 'loading');
     renderStateMsg();
+    renderReset();
     renderNow();
     renderDevices();
     renderCharts();
@@ -169,6 +183,27 @@
     el.innerHTML = title ? '<strong>' + esc(title) + '</strong>' + esc(body) +
       (retry ? '<button type="button" class="linkish" data-act="retry">Coba lagi</button>' : '') +
       (DEMO || d ? '' : '<a href="?demo=1">Lihat data simulasi</a>') : '';
+  }
+
+  /* ---------- Reset tampilan: data lama disembunyikan di browser ini, tidak dihapus ---------- */
+
+  function renderReset() {
+    const b = $('resetBtn');
+    b.hidden = !state.reset && !(state.data && state.data.latest);
+    b.textContent = state.reset ? 'Tampilkan semua' : 'Reset';
+    b.title = state.reset ? 'Direset ' + C.dateTime(state.reset.at) + ' WIB' : 'Mulai tampilan dari nol. Data tidak dihapus.';
+  }
+  function toggleReset() {
+    const L = state.data && state.data.latest;
+    if (!state.reset && !L) return;
+    // Batasnya paket terakhir, bukan jam browser, supaya tidak terpengaruh selisih jam TX.
+    state.reset = state.reset ? null : { t: L.t + 1, at: Date.now() };
+    try {
+      if (state.reset) localStorage.setItem(RESET_KEY, JSON.stringify(state.reset)); else localStorage.removeItem(RESET_KEY);
+    } catch (e) { /* abaikan */ }
+    state.tablePage = 0;
+    state.animateChart = true;
+    refresh();
   }
 
   /* ---------- Data terbaru: susunannya mengikuti halaman lokal di TX ---------- */
@@ -264,11 +299,12 @@
   const setText = (id, t) => { const e = $(id); if (e.textContent !== t) e.textContent = t; };
   function renderCurrent(d) {
     const L = d && d.latest, now = Date.now(), rows24 = d ? d.rows24 : [];
-    setText('nowTime', L && !state.stale ? 'Diukur ' + C.dateTime(L.t) + ' WIB' : '');
+    setText('nowTime', L ? (state.stale ? '' : 'Diukur ' + C.dateTime(L.t) + ' WIB')
+      : state.reset && d ? 'Direset ' + C.when(state.reset.at, now) + '. Data lama tetap tersimpan.' : '');
     if (L) setText('cond', state.stale ? 'Data terakhir ' + C.when(L.t, now) : C.rainText(L.rain_rate_mmh));
     else {
       const failed = srcError || state.status === 'error', loading = state.status === 'loading';
-      $('cond').innerHTML = failed ? 'Data tidak tersedia' : loading ? 'Memuat data'
+      $('cond').innerHTML = failed ? 'Data tidak tersedia' : loading ? 'Memuat data' : state.reset ? 'Menunggu data baru'
         : 'Belum ada data dari ' + esc(cfg.NODE_ID) + (DEMO ? '' : '<a href="?demo=1">Lihat data simulasi</a>');
     }
 
@@ -705,6 +741,7 @@
       renderLine(state.data);
       state.animateChart = false;
     });
+    $('resetBtn').addEventListener('click', toggleReset);
     $('themeBtn').addEventListener('click', toggleTheme);
     $('csvBtn').addEventListener('click', downloadCsv);
     $('copyBtn').addEventListener('click', copyReadout);
