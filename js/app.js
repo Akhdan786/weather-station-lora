@@ -27,8 +27,8 @@
 
   const TABLE_PAGE = 20;
   const RETRY_MS = 30 * 1000;
+  const HIDE_MS = 60 * 1000; // tab tidak dilihat selama ini: berhenti memperbarui
   const RANGE_TEXT = { today: 'Hari ini', '24h': '24 jam', '7d': '7 hari' };
-  const DAY_COLS = 'id,node_id,seq,measured_at,received_at,rain_rate_mmh,temp_bme,pressure_hpa,temp_dht,hum_dht,lux,dew_point,heat_index,rain_today_mm,rssi,snr';
 
   const state = {
     range: readPref('ws-range', ['today', '24h', '7d'], '24h'),
@@ -44,6 +44,7 @@
     lastRefresh: 0,
     timer: null,
     retryTimer: null,
+    hideTimer: null,
     stale: false,
     animateChart: true,     // grafik hanya bergerak saat pertama tampil atau saat pilihannya diganti
   };
@@ -78,6 +79,7 @@
     state.lastRefresh = Date.now();
     clearTimeout(state.retryTimer);
     try {
+      if (src.sync) await src.sync();
       const now = Date.now();
       const w = C.rangeWindow(state.range, now);
       const from24 = now - DAY;
@@ -85,7 +87,7 @@
         src.latest(),
         src.lastReceived(),
         src.summary(w.from, w.to, w.bucketSec),
-        src.all(from24, now + 10 * MIN, DAY_COLS),
+        src.all(from24, now + 10 * MIN),
         src.page(w.from, w.to, { asc: false, offset: state.tablePage * TABLE_PAGE, limit: TABLE_PAGE + 1 }),
       ]);
       state.data = { now, range: state.range, latest, lastRcv, rows24, table, ...C.fitWindow(w, buckets, rows24, state.range, now) };
@@ -709,7 +711,19 @@
     $('prevPage').addEventListener('click', () => { if (state.tablePage > 0) { state.tablePage--; refresh(); } });
     $('nextPage').addEventListener('click', () => { state.tablePage++; refresh(); });
     $('stateMsg').addEventListener('click', (e) => { if (e.target.closest('[data-act="retry"]')) refresh(); });
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleRefresh(); });
+    document.addEventListener('visibilitychange', followTab);
+    if (document.hidden) followTab();
+  }
+
+  /** Hentikan pembaruan setelah tab lama tidak dilihat, dan susul data yang terlewat saat dibuka lagi. */
+  function followTab() {
+    clearTimeout(state.hideTimer);
+    if (document.hidden) {
+      if (src && src.pause) state.hideTimer = setTimeout(() => src.pause(), HIDE_MS);
+      return;
+    }
+    if (src && src.resume) src.resume();
+    scheduleRefresh();
   }
 
   /* ---------- Mulai ---------- */
@@ -724,7 +738,7 @@
   if (document.fonts) document.fonts.load('12px Inter').then(startCharts, startCharts); else startCharts();
   setTimeout(startCharts, 1500);
   // Geser jendela waktu dan kejadian walau tidak ada data baru.
-  setInterval(scheduleRefresh, 5 * 60 * 1000);
+  setInterval(() => { if (!document.hidden) scheduleRefresh(); }, 5 * 60 * 1000);
   if (src) {
     src.subscribe(
       () => scheduleRefresh(),

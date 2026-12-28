@@ -2,8 +2,9 @@
 
 Dasbor web untuk Weather Station Kelompok B. Node TX (ESP32-S3) mengirim data sensor lewat LoRa 433 MHz ke
 node RX. RX menyimpan data ke SD card lalu mengirimnya ke Supabase melalui Edge Function `ingest`.
-Halaman ini membaca data dari Supabase, lalu memperbaruinya lewat Realtime, atau polling tiap 30 detik jika
-Realtime putus.
+Halaman ini memuat data 24 jam dari Supabase sekali, lalu menambahkan setiap data baru dari pesan Realtime tanpa
+mengambil ulang. Jika Realtime putus, baris baru diambil tiap 30 detik. Tab yang tidak dilihat lebih dari 1 menit
+berhenti memakai kuota, lalu menyusul saat dibuka lagi.
 
 Halaman ini memakai HTML, CSS, dan JavaScript biasa, tanpa build step. ECharts 5.6.0 dan
 supabase-js 2.121.0 dimuat dari CDN jsDelivr dengan versi terkunci dan SRI.

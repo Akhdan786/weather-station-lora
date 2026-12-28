@@ -56,7 +56,8 @@ begin
   end if;
 end $$;
 
-create index if not exists readings_node_received_idx on public.readings (node_id, received_at desc);
+-- Indeks (node_id, received_at) dari versi lama tidak dipakai lagi. Menghapusnya menghemat ruang penyimpanan.
+drop index if exists public.readings_node_received_idx;
 
 -- ---------- Izin tabel ----------
 grant usage on schema public to anon, service_role;

@@ -243,9 +243,10 @@
       if (isNum(r.seq)) prevSeq = r.seq;
       if (isLate(r)) a.late++;
     }
+    const r2 = (v) => (v === null ? null : Math.round(v * 100) / 100);
     return [...map.values()].sort((x, y) => x.t - y.t).map((a) => {
-      const o = { t: a.t, n: a.n, lost: a.lost, restarts: a.restarts, late: a.late, rain_today_last: a.rain_today_last, rain_rate_max: a.rain_rate_max };
-      for (const f of AVG_FIELDS) o[f] = a._c[f] ? Math.round((a._s[f] / a._c[f]) * 100) / 100 : null;
+      const o = { t: a.t, n: a.n, lost: a.lost, restarts: a.restarts, late: a.late, rain_today_last: r2(a.rain_today_last), rain_rate_max: r2(a.rain_rate_max) };
+      for (const f of AVG_FIELDS) o[f] = a._c[f] ? r2(a._s[f] / a._c[f]) : null;
       return o;
     });
   }
