@@ -6,7 +6,7 @@ Halaman ini memuat data 24 jam dari Supabase sekali, lalu menambahkan setiap dat
 mengambil ulang. Jika Realtime putus, baris baru diambil tiap 30 detik. Tab yang tidak dilihat lebih dari 1 menit
 berhenti memakai kuota, lalu menyusul saat dibuka lagi.
 
-Tombol **Reset** memulai tampilan dari nol di browser yang menekannya. Data di Supabase tidak dihapus, dan
+Tombol **Reset** di bagian Riwayat memulai tampilan dari nol di browser yang menekannya. Data di Supabase tidak dihapus, dan
 **Tampilkan semua** mengembalikannya.
 
 Halaman ini memakai HTML, CSS, dan JavaScript biasa, tanpa build step. ECharts 5.6.0 dan
@@ -14,8 +14,9 @@ supabase-js 2.121.0 dimuat dari CDN jsDelivr dengan versi terkunci dan SRI.
 
 ```
 index.html, config.js        halaman dan konfigurasi (path relatif, siap GitHub Pages)
-css/style.css                gaya terang dan gelap
-js/calc.js                   perhitungan: paket hilang, hujan per jam, status TX/RX, peringatan, CSV
+css/style.css                gaya: warna tiap kondisi cuaca, panel kaca, dan semua gerakan
+js/calc.js                   perhitungan: kondisi cuaca, status cahaya, paket hilang, hujan per jam, status TX/RX, peringatan, CSV
+js/sky.js                    ikon kondisi cuaca dan efek latar: awan, bintang, hujan
 js/sim.js                    generator data simulasi
 js/source.js                 sumber data Supabase dan simulasi
 js/app.js                    tampilan
@@ -68,29 +69,66 @@ Untuk mencoba secara lokal, cukup sajikan folder ini dengan server statis apa sa
 - Buka `.../?demo=1`, atau kosongkan `SUPABASE_URL`/`SUPABASE_PUBLISHABLE_KEY` di `config.js`.
 - Simulasi berisi 7 hari data: satu hujan lebat, paket hilang, satu TX restart, satu periode Wi-Fi putus
   yang datanya masuk menyusul, dan beberapa sensor gagal terbaca. Paket baru ditambahkan tiap 30 detik.
-- Mode ini selalu berlabel **"Simulasi"** di bar atas dan **"Data simulasi"** di atas kartu. File CSV-nya diberi awalan `SIMULASI_`.
+- Mode ini selalu berlabel **"Data simulasi"** di bawah bar atas dan **"[Simulasi]"** di judul tab. File CSV-nya diberi awalan `SIMULASI_`.
+- Tambahkan `&suasana=` untuk melihat kondisi tertentu kapan saja, misalnya `.../?demo=1&suasana=hujan-lebat`. Pilihannya
+  `cerah`, `mendung`, `hujan`, `hujan-lebat`, `malam`, `gelap`, dan `kosong` (tidak ada paket baru).
 - Jika Supabase gagal dihubungi, halaman **tidak** beralih ke simulasi diam-diam. Halaman menampilkan pesan
   error, mencoba lagi tiap 30 detik, dan memberi tautan untuk membuka simulasi secara sengaja.
 
 **Melihat node lain.** `.../?node=TEST` menampilkan data dengan `node_id` `TEST` (misalnya dari program tes RX),
-dengan label di bar atas. Halaman utama tetap hanya menampilkan `NODE_ID` dari `config.js`.
+dengan label di bawah bar atas. Halaman utama tetap hanya menampilkan `NODE_ID` dari `config.js`.
 
 ## Susunan halaman
 
 | Bagian | Isi |
 |---|---|
-| Menu kiri | Bagian halaman, lalu status TX, RX, dan server. Di HP menjadi laci. |
-| Kartu | Nilai paket terakhir, alat ukur, dan perubahan terhadap 1 jam sebelumnya |
-| Grafik | Satu parameter per tab. Suhu menampilkan BMP280 dan DHT22 sekaligus. |
-| Rentang 24 jam | Nilai terkecil dan terbesar tiap parameter |
-| Hujan dan paket | Curah hujan, bagian paket langsung/susulan/hilang, dan paket per jam |
-| Data terbaru | Seluruh isi paket terakhir, dengan susunan halaman lokal di TX |
-| Tabel data | Baris mentah dan unduhan CSV |
-| Panel kanan | Notifikasi, kejadian, dan komponen TX/RX. Di layar sempit pindah ke atas tabel. |
+| Bar atas | Nama stasiun, tombol ke tiap bagian, unduh CSV, dan daftar peringatan |
+| Ringkasan | Kondisi cuaca dan cahaya, alat ukur suhu, dan empat kartu: hujan, kelembapan, kualitas LoRa, tekanan |
+| Riwayat | Grafik satu parameter, serta nilai terkecil dan terbesar tiap parameter |
+| Jaringan | Paket langsung, susulan, dan hilang; kejadian 24 jam; komponen TX, RX, dan server |
+| Data | Seluruh isi paket terakhir, dan tabel baris mentah |
 
-Pilihan "Hari ini", "24 jam", dan "7 hari" berlaku untuk grafik, hujan, paket, tabel, dan CSV. Diagram batang
-memakai satu batang per jam, per hari pada rentang 7 hari, atau per 10 menit jika datanya masih kurang dari 4 jam.
-Rentang 7 hari berarti hari ini dan 6 hari kalender sebelumnya, supaya jumlah hujan per hari utuh.
+Pilihan "Hari ini", "24 jam", dan "7 hari" di Riwayat berlaku untuk grafik, jumlah paket, tabel, dan CSV. Kartu di
+Ringkasan tidak ikut berubah. Diagram batang memakai satu batang per jam, per hari pada rentang 7 hari, atau per
+10 menit jika datanya masih kurang dari 4 jam. Rentang 7 hari berarti hari ini dan 6 hari kalender sebelumnya,
+supaya jumlah hujan per hari utuh.
+
+**Alat ukur suhu.** Skalanya 15 sampai 45 °C. Garis oranye adalah rentang suhu hari ini. Jika suhu di luar skala,
+jarum berhenti di ujung, tetapi angkanya tetap nilai asli.
+
+**Kartu.**
+
+- **Hujan hari ini:** satu batang per jam.
+- **Kelembapan:** rata-rata tiap 20 menit selama 24 jam. Sumbernya hanya DHT22, karena BMP280 tidak mengukur kelembapan.
+- **Kualitas LoRa:** angkanya paket hilang dalam 24 jam. Garisnya 60 paket terakhir; oranye berarti hilang.
+- **Tekanan:** satu titik per jam selama 24 jam. "Stabil" berarti berubah kurang dari 0,5 hPa dalam 3 jam.
+
+**Kondisi cuaca.** Perkiraan dari sensor hujan dan cahaya pada paket terakhir. Warna latar, ikon, dan efek latar
+mengikuti kondisi yang sama. Syaratnya diperiksa dari atas:
+
+| Kondisi | Syarat |
+|---|---|
+| Tidak ada data | Tidak ada paket baru lebih dari 3 menit |
+| Hujan lebat | `rain_rate_mmh` lebih dari 20 |
+| Hujan | `rain_rate_mmh` lebih dari 0. Nilai ini jumlah 60 menit terakhir, jadi bertahan sampai 1 jam setelah hujan berhenti. |
+| Cahaya tidak terbaca | `lux` kosong |
+| Cerah | Cahaya Terang |
+| Mendung / Redup | Cahaya Redup, pukul 07.00-17.00 / di luar jam itu |
+| Gelap / Malam | Cahaya Gelap, pukul 07.00-17.00 / di luar jam itu |
+
+**Cahaya BH1750.** Gelap di bawah `LUX_DARK` (10 lux), Terang mulai `LUX_BRIGHT` (10.000 lux), di antaranya Redup.
+Saat cahaya turun, statusnya baru berganti setelah nilainya 10% di bawah batas (9 dan 9.000 lux), supaya tidak
+bolak-balik di dekat batas. Skalanya logaritmik.
+
+Ubah `LUX_DARK` dan `LUX_BRIGHT` di `config.js` sesuai posisi sensor. Sensor di dalam ruangan, misalnya, bisa
+tetap "Redup" sepanjang siang.
+
+**Gerakan.** Hanya `transform` dan `opacity` yang dianimasikan, dan hujan digambar di satu canvas.
+
+- Jumlah garis hujan mengikuti `rain_rate_mmh`, dan lebih sedikit di HP.
+- Gerakan latar berhenti saat tab tidak dibuka, saat Ringkasan tidak terlihat, dan saat tidak ada data.
+- Jika pengaturan "kurangi gerakan" di perangkat aktif, halaman langsung menampilkan hasil akhirnya.
+- Browser yang tidak mendukung efek kaca mendapat panel dengan latar lebih pekat.
 
 **Data terbaru** dikelompokkan per sensor seperti halaman lokal di TX (`192.168.4.1`). Tombol **Salin** menyalinnya
 sebagai teks.
@@ -99,9 +137,6 @@ sebagai teks.
   di firmware TX berubah.
 - **Interval** dan **Paket berikut** diperkirakan dari jarak antarpaket terakhir.
 - GPIO, mode reed, tip tanpa RTC, dan jumlah paket terkirim hanya ada di halaman TX, karena tidak dikirim ke server.
-
-**Alat ukur.** Zona merah berarti hujan di atas 20 mm/jam atau sinyal di bawah −118 dBm. Skala cahaya logaritmik
-(1 sampai 100k lux), supaya ruangan gelap dan matahari terik sama-sama terbaca.
 
 ## Sensor
 
@@ -143,9 +178,12 @@ npm test
 Isi tesnya:
 
 - `calc.test.mjs`: paket hilang dari lompatan seq, TX restart (seq turun atau sama), reset hujan pukul 00.00, hujan dan paket per hari,
-  nilai null, format id-ID, CSV, peringatan, aktivitas, dan isi data simulasi.
+  nilai null, format id-ID, CSV, peringatan, aktivitas, kondisi cuaca, status cahaya dan jeda batasnya, perubahan tekanan,
+  dan isi data simulasi.
 - `device.test.mjs`: status komponen TX/RX (normal, gagal, belum ada data, data basi), jam RTC, mutu sinyal,
-  jejak 24 jam, skala alat ukur, dan interval paket.
+  jejak 24 jam, dan interval paket.
+- `source.test.mjs`: salinan data di memori sama dengan membaca seluruh tabel, termasuk saat Realtime putus, tab lama
+  tidak dilihat, dan rentang 7 hari.
 - `ingest.test.mjs`: Edge Function asli dengan PostgREST palsu. Mencakup 401, 400, 405, 413, data duplikat,
   satu data rusak di tengah kiriman, aturan `measured_at`, nilai di luar rentang, dan gangguan database (503).
 - `schema.test.mjs`: `schema.sql` dijalankan dua kali di Postgres (PGlite). Mencakup izin `anon` dan

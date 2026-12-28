@@ -189,6 +189,44 @@
     return { rows, advance, events, nodeId };
   }
 
-  root.WSSim = { createSim };
+  /**
+   * Pilihan ?suasana=: menimpa cahaya dan hujan beberapa jam terakhir, juga pada paket berikutnya.
+   * day = dianggap pukul 07.00-17.00 atau tidak, karena jam sebenarnya bisa berbeda. stop = paket berhenti sejak sekian lama.
+   */
+  const SCENES = {
+    cerah: { day: true, lux: 48200 },
+    mendung: { day: true, lux: 3150 },
+    hujan: { day: true, lux: 2400, rain: 26 },         // rain = tip per jam
+    'hujan-lebat': { day: true, lux: 950, rain: 200 },
+    malam: { day: false, lux: 0.8 },
+    gelap: { day: true, lux: 4 },
+    kosong: { stop: 12 * MIN },
+  };
+  function applyScene(sim, name, now) {
+    const s = Object.prototype.hasOwnProperty.call(SCENES, name) ? SCENES[name] : null;
+    if (!s) return;
+    if (s.stop) {
+      const old = sim.rows.filter((r) => r.rcv <= now - s.stop);
+      sim.rows.splice(0, Infinity, ...old);
+      sim.advance = () => [];
+      return;
+    }
+    const lit = now - 140 * MIN, wet = now - 65 * MIN;
+    const tips = (a, b) => Math.floor((Math.max(0, b - wet) / HOUR) * s.rain) - Math.floor((Math.max(0, a - wet) / HOUR) * s.rain);
+    const paint = (r) => {
+      if (r.t >= lit) r.lux = round(s.lux * (1 + 0.03 * Math.sin(r.t / 47000)), 2);
+      if (s.rain && r.t >= wet) {
+        r.rain_rate_mmh = round(tips(r.t - HOUR, r.t) * 0.173, 3);
+        r.rain_today_mm = round(r.rain_today_mm + tips(C.dayStart(r.t), r.t) * 0.173, 3);
+      }
+      return r;
+    };
+    sim.rows.forEach(paint);
+    const next = sim.advance;
+    sim.advance = (nowMs) => next(nowMs).map(paint);
+    sim.day = s.day;
+  }
+
+  root.WSSim = { createSim, applyScene };
   if (typeof module === 'object' && module.exports) module.exports = root.WSSim;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

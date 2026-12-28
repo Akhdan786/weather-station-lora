@@ -1,4 +1,4 @@
-// Tes status komponen TX/RX dan ringkasan hujan: node --test tests/
+// Tes status komponen TX/RX: node --test tests/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -92,46 +92,6 @@ test('server gagal dihubungi', () => {
   const b = status([], { error: new Error('x'), conn: null });
   assert.equal(b.tx.label, 'Tidak diketahui');
   assert.ok(b.rx.parts.every((p) => p.state !== 'wait' && p.state !== 'ok'));
-});
-
-test('keterangan hujan mengikuti intensitas', () => {
-  assert.equal(C.rainText(0), 'Tidak hujan');
-  assert.equal(C.rainText(2), 'Hujan ringan');
-  assert.equal(C.rainText(5), 'Hujan sedang');
-  assert.equal(C.rainText(20), 'Hujan sedang');
-  assert.equal(C.rainText(20.1), 'Hujan lebat');
-  assert.equal(C.rainText(null), 'Penakar hujan gagal');
-});
-
-test('skala alat ukur: biasa, melebar, dan tekanan di dataran tinggi', () => {
-  const range = (kind, v) => { const s = C.gaugeScale(kind, v); return [s.lo, s.hi]; };
-  assert.deepEqual(range('pres', 1009), [980, 1040]);
-  assert.deepEqual(range('pres', 924), [890, 950]);
-  assert.deepEqual(range('rate', 30), [0, 50]);
-  assert.deepEqual(range('rate', 130), [0, 200]);
-  assert.deepEqual(range('temp', null), [0, 50]);
-  assert.deepEqual(range('rssi', -20), [-130, -10]);
-  assert.equal(C.gaugePct(25, { lo: 0, hi: 50 }), 50);
-  assert.equal(C.gaugePct(-5, { lo: 0, hi: 50 }), 0);
-  assert.equal(C.gaugePct(900, { lo: 0, hi: 500 }), 100);
-});
-
-test('skala cahaya logaritmik: gelap, ruangan, dan matahari sama-sama terbaca', () => {
-  const s = C.gaugeScale('lux', 0);
-  assert.equal(C.gaugePct(0, s), 0);
-  assert.equal(Math.round(C.gaugePct(100, s)), 40);
-  assert.equal(C.gaugePct(120000, s), 100);
-  assert.deepEqual(C.gaugeTicks(s).filter((t) => t.label).map((t) => t.label), ['1', '10', '100', '1k', '10k', '100k']);
-});
-
-test('garis skala: angka di ujung dan urut dari 0 sampai 100 persen', () => {
-  for (const kind of ['temp', 'hum', 'pres', 'rate', 'lux', 'rssi']) {
-    const t = C.gaugeTicks(C.gaugeScale(kind, null));
-    assert.ok(t[0].label && t[t.length - 1].label, kind);
-    assert.equal(Math.round(t[0].pct), 0);
-    assert.equal(Math.round(t[t.length - 1].pct), 100);
-    for (let i = 1; i < t.length; i++) assert.ok(t[i].pct > t[i - 1].pct, kind);
-  }
 });
 
 test('BMP280 tanpa kelembapan tetap normal; gagal hanya bila suhu atau tekanan kosong', () => {

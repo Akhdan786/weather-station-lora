@@ -15,6 +15,7 @@
   const HEAVY_RAIN_MMH = 20;
   const WEAK_RSSI = -118;            // dBm, di bawah ini sinyal sangat lemah
   const LOSS_LIMIT_PCT = 5;
+  const STEADY_HPA = 0.5;            // perubahan tekanan 3 jam di bawah ini disebut stabil
   const BULAN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 
   // BMP280 mengukur suhu dan tekanan saja; kelembapan hanya dari DHT22.
@@ -313,19 +314,103 @@
     return sensor.fields.some((f) => !isNum(r[f]));
   }
 
-  /** Selisih paket terakhir dengan 1 jam sebelumnya (median ±5 menit), atau null bila belum ada pembanding. */
-  function hourChange(rows, latest, pick) {
+  /** Selisih paket terakhir dengan ms sebelumnya (median ±5 menit), atau null bila belum ada pembanding. */
+  function hourChange(rows, latest, pick, ms = HOUR) {
     const v = latest ? pick(latest) : null;
     if (!isNum(v)) return null;
-    const at = latest.t - HOUR;
+    const at = latest.t - ms;
     const old = median(rows.filter((r) => Math.abs(r.t - at) <= 5 * MIN).map(pick).filter(isNum));
     return old === null ? null : v - old;
   }
 
-  /** Hujan dari intensitas paket terakhir (mm/jam). */
-  function rainText(rate) {
-    if (!isNum(rate)) return 'Penakar hujan gagal';
-    return rate <= 0 ? 'Tidak hujan' : rate > HEAVY_RAIN_MMH ? 'Hujan lebat' : rate >= 5 ? 'Hujan sedang' : 'Hujan ringan';
+  /** Kata untuk sebuah perubahan; lebih kecil dari steady disebut stabil. */
+  function trendWord(v, steady) { return Math.abs(v) < steady ? 'Stabil' : v > 0 ? 'Naik' : 'Turun'; }
+
+  /* ---------- Cahaya dan kondisi cuaca ---------- */
+
+  const LIGHT = { dark: 'Gelap', dim: 'Redup', bright: 'Terang' };
+  /**
+   * Status cahaya. limits: {dark, bright} dalam lux, dari config.js; prev = status sebelumnya (boleh null).
+   * Status baru turun setelah nilainya 10% di bawah batas, supaya tidak bolak-balik di dekat batas.
+   */
+  function lightStatus(lux, prev, limits) {
+    if (!isNum(lux)) return null;
+    const at = (limit, held) => lux >= (held ? limit * 0.9 : limit);
+    if (at(limits.bright, prev === 'bright')) return 'bright';
+    return at(limits.dark, prev === 'bright' || prev === 'dim') ? 'dim' : 'dark';
+  }
+
+  /**
+   * Status cahaya sekarang dari rangkaian paket, jadi hasilnya sama di semua browser dan setelah dimuat ulang.
+   * {status, since}: status null = lux paket terakhir kosong; since null = awalnya tidak terlihat di data.
+   * Jeda data lebih dari 15 menit dianggap mulai baru.
+   */
+  function lightNow(rows, limits) {
+    let status = null, since = null, last = null, blank = null;
+    for (const r of rows) {
+      if (!isNum(r.lux)) { if (blank === null) blank = r.t; continue; }
+      const joined = last !== null && r.t - last <= 15 * MIN, now = lightStatus(r.lux, joined ? status : null, limits);
+      if (!joined) since = null; else if (now !== status) since = r.t;
+      status = now; last = r.t; blank = null;
+    }
+    return blank === null ? { status, since } : { status: null, since: last === null ? null : blank };
+  }
+
+  /** Posisi lux pada skala logaritmik 0 sampai 100.000 lux, dalam persen. 0 lux ada di ujung kiri. */
+  function luxPos(lux) { return Math.max(0, Math.min(100, Math.log10(1 + Math.max(0, lux)) * 20)); }
+
+  /** Pukul 07.00 sampai sebelum 17.00 WIB. */
+  function isDay(t) { const h = wib(t).getUTCHours(); return h >= 7 && h < 17; }
+
+  const CONDITION = { none: 'Tidak ada data', storm: 'Hujan lebat', rain: 'Hujan', unread: 'Cahaya tidak terbaca', clear: 'Cerah', cloudy: 'Mendung', dim: 'Redup', dark: 'Gelap', night: 'Malam' };
+  /** Kondisi cuaca dari paket terakhir. Urutannya penting: data basi, hujan, lalu cahaya. light = hasil lightNow().status. */
+  function condition(latest, { stale, light, day }) {
+    if (!latest || stale) return 'none';
+    if (latest.rain_rate_mmh > HEAVY_RAIN_MMH) return 'storm';
+    if (latest.rain_rate_mmh > 0) return 'rain';
+    if (!light) return 'unread';
+    if (light === 'bright') return 'clear';
+    if (light === 'dim') return day ? 'cloudy' : 'dim';
+    return day ? 'dark' : 'night';
+  }
+
+  /** Awal hujan yang masih berlangsung: paket pertama dengan rain_rate_mmh > 0. null bila awalnya tidak terlihat di data. */
+  function rainSince(rows) {
+    let since = null, prev = null;
+    for (const r of rows) {
+      if (!isNum(r.rain_rate_mmh)) continue;
+      const gap = prev ? r.t - prev.t : Infinity;
+      if (!(r.rain_rate_mmh > 0)) since = null;
+      else if (prev && prev.rain_rate_mmh > 0) { if (gap > HOUR) since = null; } // nilainya jumlah 60 menit, jadi jeda di bawah 1 jam masih hujan yang sama
+      else since = gap <= 10 * MIN ? r.t : null;
+      prev = r;
+    }
+    return since;
+  }
+
+  /** Waktu hujan terakhir: paket terakhir yang menambah rain_today_mm. null bila tidak ada kenaikan yang terlihat. */
+  function lastRain(rows) {
+    let prev = null, at = null;
+    for (const r of rows) {
+      if (!isNum(r.rain_today_mm)) continue;
+      if (prev) { // hari berganti atau penghitung turun: mulai dari 0 lagi, sama dengan hourlyRain
+        const base = dayKey(prev.t) === dayKey(r.t) && r.rain_today_mm >= prev.rain_today_mm ? prev.rain_today_mm : 0;
+        if (r.rain_today_mm > base) at = r.t;
+      }
+      prev = r;
+    }
+    return at;
+  }
+
+  /** Sejumlah count paket terakhir, dari lama ke baru: true = diterima, false = hilang (lompatan seq). */
+  function lastPackets(rows, count) {
+    const out = [];
+    for (let i = rows.length - 1; i >= 0 && out.length < count; i--) {
+      out.push(true);
+      let gap = i ? rows[i].seq - rows[i - 1].seq - 1 : 0; // negatif bila TX restart
+      while (gap-- > 0 && out.length < count) out.push(false);
+    }
+    return out.reverse();
   }
 
   /** Jarak antarpaket yang biasa (ms), dari paket-paket terakhir. Paket hilang ikut diperhitungkan. */
@@ -352,45 +437,8 @@
     return { min, max, interval: tick };
   }
 
-  /**
-   * Skala alat ukur: {lo, hi, step (jarak angka), sub (bagian kecil per step)} atau {lo, hi, log: true}.
-   * Bergeser atau melebar bila nilainya di luar skala biasa.
-   */
-  function gaugeScale(kind, v) {
-    const top = (...m) => m.find((x) => !isNum(v) || v <= x) || m[m.length - 1];
-    if (kind === 'temp') return { lo: 0, hi: top(50, 60), step: 10, sub: 5 };
-    if (kind === 'hum') return { lo: 0, hi: 100, step: 20, sub: 4 };
-    if (kind === 'lux') return { lo: 1, hi: 1e5, log: true }; // dari kamar gelap sampai matahari terik
-    if (kind === 'rssi') return { lo: -130, hi: top(-40, -10), step: 30, sub: 3 };
-    if (kind === 'pres') { // tekanan bergantung pada ketinggian stasiun
-      const mid = !isNum(v) || (v >= 980 && v <= 1040) ? 1010 : Math.round(v / 10) * 10;
-      return { lo: mid - 30, hi: mid + 30, step: 20, sub: 4 };
-    }
-    const hi = top(50, 100, 200, 500); // hujan
-    return { lo: 0, hi, step: hi / 5, sub: 4 };
-  }
-  /** Posisi v pada skala, 0\u2013100. */
-  function gaugePct(v, s) {
-    const p = s.log ? Math.log(Math.max(v, s.lo) / s.lo) / Math.log(s.hi / s.lo) : (v - s.lo) / (s.hi - s.lo);
-    return Math.max(0, Math.min(100, p * 100));
-  }
-  /** Garis skala: [{pct, label}], label kosong untuk garis kecil. */
-  function gaugeTicks(s) {
-    const out = [];
-    if (s.log) {
-      for (let d = s.lo; d <= s.hi; d *= 10) {
-        out.push({ pct: gaugePct(d, s), label: d >= 1000 ? d / 1000 + 'k' : String(d) });
-        for (let m = 2; m < 10 && d * m < s.hi; m++) out.push({ pct: gaugePct(d * m, s), label: '' });
-      }
-      return out;
-    }
-    const n = Math.round(((s.hi - s.lo) / s.step) * s.sub);
-    for (let i = 0; i <= n; i++) {
-      const v = s.lo + (i * s.step) / s.sub;
-      out.push({ pct: gaugePct(v, s), label: i % s.sub ? '' : String(v).replace('-', '\u2212') });
-    }
-    return out;
-  }
+  /** Posisi v pada skala {lo, hi}, 0\u2013100. Nilai di luar skala berhenti di ujung. */
+  function gaugePct(v, s) { return Math.max(0, Math.min(100, ((v - s.lo) / (s.hi - s.lo)) * 100)); }
 
   /** Mutu sinyal LoRa SF10 (batas demodulasi sekitar -15 dB SNR). */
   function signalLevel(rssi, snr) {
@@ -690,12 +738,12 @@
   }
 
   const api = {
-    MIN, HOUR, DAY, LATE_MS, STALE_MS, HEAVY_RAIN_MMH, WEAK_RSSI, LOSS_LIMIT_PCT, SENSORS, NUM_FIELDS, CSV_COLS,
+    MIN, HOUR, DAY, LATE_MS, STALE_MS, HEAVY_RAIN_MMH, WEAK_RSSI, LOSS_LIMIT_PCT, STEADY_HPA, SENSORS, NUM_FIELDS, CSV_COLS, LIGHT, CONDITION,
     isNum, fmt, fmtDelta, hhmm, hhmmss, dayMonth, dateTime, csvTime, when, dayStart, dayKey, hourStart, slotStart, ago, duration,
     rangeWindow, normalizeRow, isLate, pickTemp, pickDew, pickHeat,
     analyzePackets, hourlyRain, effectiveBucket, summarize, fitWindow, fillBuckets, packetBars, totals, hourChange,
     sensorFailed, heavyRainEpisodes, alerts, activities, toCsv, dewPoint, heatIndex,
-    rainText, packetInterval, axisRange, gaugeScale, gaugePct, gaugeTicks, signalLevel, hourlyHealth, clockStatus, deviceStatus, minMax,
+    lightStatus, lightNow, luxPos, isDay, condition, rainSince, lastRain, lastPackets, trendWord, packetInterval, axisRange, gaugePct, signalLevel, hourlyHealth, clockStatus, deviceStatus, minMax,
   };
   root.WSCalc = api;
   if (typeof module === 'object' && module.exports) module.exports = api;

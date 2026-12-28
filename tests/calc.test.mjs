@@ -2,6 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
 
 const require = createRequire(import.meta.url);
 const C = require('../js/calc.js');
@@ -163,6 +165,133 @@ test('perubahan 1 jam: dibanding median sekitar 1 jam sebelumnya, null bila tida
   assert.equal(C.hourChange(rows.slice(3), rows.at(-1), pick), null);
   assert.equal(C.hourChange(rows, { t: D0, temp_bme: null }, pick), null);
   assert.equal(C.hourChange(rows, null, pick), null);
+});
+
+test('perubahan tekanan 3 jam: naik, turun, atau stabil', () => {
+  const rows = [[-180, 1010], [-60, 1005], [0, 1008.8]].map(([m, pressure_hpa]) => ({ t: D0 + m * MIN, pressure_hpa }));
+  const diff = C.hourChange(rows, rows.at(-1), (r) => r.pressure_hpa, 3 * HOUR);
+  assert.equal(Math.round(diff * 10) / 10, -1.2);
+  assert.deepEqual([diff, 0.5, 0.49, 0, -0.49, -0.5].map((v) => C.trendWord(v, C.STEADY_HPA)), ['Turun', 'Naik', 'Stabil', 'Stabil', 'Stabil', 'Turun']);
+});
+
+const LUX = { dark: 10, bright: 10000 };
+
+test('status cahaya: batas 10 dan 10.000 lux', () => {
+  const text = (lux) => { const s = C.lightStatus(lux, null, LUX); return s && C.LIGHT[s]; };
+  assert.deepEqual([0, 9, 9.99, 10, 9999, 10000, 65535].map(text), ['Gelap', 'Gelap', 'Gelap', 'Redup', 'Redup', 'Terang', 'Terang']);
+  assert.deepEqual([null, undefined, NaN].map(text), [null, null, null]);
+});
+
+test('status cahaya: baru turun setelah 10% di bawah batas', () => {
+  const run = (...lux) => { let s = null; return lux.map((v) => (s = C.lightStatus(v, s, LUX))).join(' '); };
+  assert.equal(run(9999, 10000, 9999, 9000, 8999, 9999, 10000), 'dim bright bright bright dim dim bright');
+  assert.equal(run(9, 10, 9, 8.99, 9.99, 10), 'dark dim dim dark dark dim');
+  assert.equal(run(20000, 9.5, 5), 'bright dim dark');   // turun jauh sekaligus
+  assert.equal(run(5, 20000), 'dark bright');
+});
+
+test('status cahaya dari rangkaian paket: awal status, lux kosong, dan jeda data', () => {
+  const now = (...list) => { const x = C.lightNow(list.map(([m, lux]) => ({ t: D0 + m * MIN, lux })), LUX); return [x.status, x.since === null ? null : (x.since - D0) / MIN]; };
+  assert.deepEqual(now([0, 5], [1, 20], [2, 9.5], [3, 30]), ['dim', 1]);
+  assert.deepEqual(now([0, 20000], [1, 21000]), ['bright', null]);                 // sejak awal data sudah terang
+  assert.deepEqual(now([0, 5], [1, 20000], [2, null], [3, 9500]), ['bright', 1]);  // satu paket kosong tidak memutus
+  assert.deepEqual(now([0, 5], [1, 20], [2, null], [3, null]), [null, 2]);
+  assert.deepEqual(now([0, null], [1, null]), [null, null]);
+  assert.deepEqual(now([0, 20000], [1, 20000], [30, 9500]), ['dim', null]);        // jeda 29 menit: batas tepat berlaku lagi
+  assert.deepEqual(now(), [null, null]);
+});
+
+test('skala cahaya logaritmik: 0 lux di ujung kiri, tidak keluar dari skala', () => {
+  assert.equal(C.luxPos(0), 0);
+  assert.deepEqual([9, 99, 9999, 99999, 250000, -3].map((v) => Math.round(C.luxPos(v))), [20, 40, 80, 100, 100, 0]);
+  for (let v = 0, p = -1; v < 1e5; v = v * 1.7 + 0.3) { assert.ok(C.luxPos(v) > p); p = C.luxPos(v); }
+});
+
+test('kondisi cuaca: data basi, hujan, lalu cahaya dan jam', () => {
+  const name = (o, { stale = false, day = true } = {}) => {
+    const r = { rain_rate_mmh: 0, lux: 500, ...o };
+    return C.CONDITION[C.condition(r, { stale, day, light: C.lightStatus(r.lux, null, LUX) })];
+  };
+  assert.equal(C.condition(null, { stale: false, light: null, day: true }), 'none');
+  assert.equal(name({ rain_rate_mmh: 50 }, { stale: true }), 'Tidak ada data');
+  assert.deepEqual([0, 0.173, 20, 20.001, 21].map((rain_rate_mmh) => name({ rain_rate_mmh, lux: 20000 })), ['Cerah', 'Hujan', 'Hujan', 'Hujan lebat', 'Hujan lebat']);
+  assert.equal(name({ rain_rate_mmh: 5, lux: null }), 'Hujan');      // hujan diperiksa sebelum cahaya
+  assert.equal(name({ lux: null }), 'Cahaya tidak terbaca');
+  assert.equal(name({ rain_rate_mmh: null }), 'Mendung');
+  const lux = [9, 10, 9999, 10000];
+  assert.deepEqual(lux.map((v) => name({ lux: v })), ['Gelap', 'Mendung', 'Mendung', 'Cerah']);
+  assert.deepEqual(lux.map((v) => name({ lux: v }, { day: false })), ['Malam', 'Redup', 'Redup', 'Cerah']);
+  assert.deepEqual(['06:59:59', '07:00:00', '16:59:59', '17:00:00', '00:00:00'].map((h) => C.isDay(Date.parse('2026-12-22T' + h + '+07:00'))), [false, true, true, false, false]);
+});
+
+test('awal hujan: paket pertama dengan intensitas di atas 0', () => {
+  const since = (...x) => { const t = C.rainSince(x.map(([m, rain_rate_mmh]) => ({ t: D0 + m * MIN, rain_rate_mmh }))); return t === null ? null : (t - D0) / MIN; };
+  assert.equal(since([0, 0], [1, 0.2], [2, null], [3, 0.7]), 1);
+  assert.equal(since([0, 0], [1, 0.2], [2, 0], [3, 0], [4, 0.2]), 4);    // hujan kedua
+  assert.equal(since([0, 0], [1, 0.2], [2, 0]), null);                   // sudah berhenti
+  assert.equal(since([0, 0], [1, 0.2], [50, 0.4]), 1);                   // jeda 49 menit
+  assert.equal(since([0, 0], [1, 0.2], [70, 0.4]), null);                // jeda lebih dari 1 jam
+  assert.equal(since([0, 0], [30, 0.4]), null);                          // mulai di tengah jeda data
+  assert.equal(since([0, 0.4], [1, 0.4]), null);                         // sudah hujan sejak awal data
+  assert.equal(since(), null);
+});
+
+test('pilihan ?suasana= pada simulasi menghasilkan kondisi yang diminta, kapan pun dibuka', () => {
+  const want = { cerah: 'Cerah', mendung: 'Mendung', hujan: 'Hujan', 'hujan-lebat': 'Hujan lebat', malam: 'Malam', gelap: 'Gelap', kosong: 'Tidak ada data' };
+  for (const clock of ['00:20', '05:30', '12:00', '19:45']) {
+    const now = Date.parse('2026-12-22T' + clock + ':00+07:00');
+    for (const [name, text] of Object.entries(want)) {
+      const sim = S.createSim({ now }), rows = sim.rows;
+      S.applyScene(sim, name, now);
+      const look = (at) => {
+        const last = rows.at(-1), rcv = Math.max(...rows.slice(-200).map((r) => r.rcv));
+        return C.CONDITION[C.condition(last, { stale: at - rcv > C.STALE_MS, light: C.lightNow(rows, LUX).status, day: sim.day })];
+      };
+      assert.equal(look(now), text, name + ' ' + clock);
+      if (name !== 'kosong') { assert.ok(sim.advance(now + 2 * MIN).length); assert.equal(look(now + 2 * MIN), text, name + ' paket berikutnya'); }
+      if (name.startsWith('hujan')) {
+        const start = C.rainSince(rows);
+        assert.ok(start > now - 66 * MIN && start < now - 60 * MIN, 'awal hujan ' + C.hhmm(start));
+        for (let i = 1; i < rows.length; i++) if (C.dayKey(rows[i].t) === C.dayKey(rows[i - 1].t)) assert.ok(rows[i].rain_today_mm >= rows[i - 1].rain_today_mm);
+      }
+    }
+  }
+  const sim = S.createSim({ now: D0 }), before = JSON.stringify(sim.rows.slice(-50));
+  for (const name of [null, '', 'badai', 'constructor']) S.applyScene(sim, name, D0);
+  assert.equal(JSON.stringify(sim.rows.slice(-50)), before);             // nama lain diabaikan
+});
+
+test('jarum suhu berhenti di ujung skala', () => {
+  const pos = (v) => C.gaugePct(v, { lo: 15, hi: 45 });
+  assert.deepEqual([15, 30, 45, 52.4, -2].map(pos), [0, 50, 100, 100, 0]);
+});
+
+test('hujan terakhir: paket yang menambah penghitung, juga setelah reset', () => {
+  const last = (...x) => { const t = C.lastRain(x.map(([h, rain_today_mm]) => ({ t: D0 + h * HOUR, rain_today_mm }))); return t === null ? null : (t - D0) / HOUR; };
+  assert.equal(last([1, 0], [2, 0.5], [3, 0.5], [4, null], [5, 0.5]), 2);
+  assert.equal(last([-2, 3], [-1, 3], [1, 0], [2, 0]), null);     // hanya reset 00.00
+  assert.equal(last([-2, 3], [1, 0.2], [2, 0.2]), 1);             // hujan setelah 00.00
+  assert.equal(last([1, 3], [2, 0], [3, 0]), null);               // penghitung direset di TX
+  assert.equal(last([1, 3], [2, 0], [3, 0.2]), 3);
+  assert.equal(last([1, 3]), null);                               // tidak ada pembanding
+  assert.equal(last(), null);
+});
+
+test('ikon: satu untuk tiap kondisi, dan satu selama data dimuat', () => {
+  const window = {};
+  vm.runInNewContext(readFileSync(new URL('../js/sky.js', import.meta.url), 'utf8'), { window });
+  assert.deepEqual(Object.keys(window.WSSky.ICON).sort(), [...Object.keys(C.CONDITION), 'load'].sort());
+});
+
+test('paket terakhir: hilang dari lompatan seq, restart tidak dihitung hilang', () => {
+  const list = (count, ...seq) => C.lastPackets(seq.map((s, i) => row(s, D0 + i * MIN)), count).map(Number).join('');
+  assert.equal(list(9, 1, 2, 5, 6), '110011');
+  assert.equal(list(3, 1, 2, 5, 6), '011');
+  assert.equal(list(9, 812, 813, 0, 1, 3), '111101');
+  assert.equal(list(9), '');
+  const now = Date.now(), rows = S.createSim({ now }).rows.filter((r) => r.t > now - DAY);
+  const all = C.lastPackets(rows, Infinity), p = C.analyzePackets(rows);
+  assert.deepEqual([all.filter((x) => x).length, all.filter((x) => !x).length], [p.received, p.lost]);
 });
 
 test('kejadian: data mulai masuk setelah lama kosong', () => {
