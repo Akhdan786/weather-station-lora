@@ -257,7 +257,7 @@ h1 a { display: inline-block; margin-left: 12px; font-weight: 400; font-size: 14
   [data-side='off'] .app { grid-template-columns: minmax(0, 1fr); }
   .col { border-right: 0; min-height: 0; }
   .top { border-radius: 0; }
-  .panel, [data-panel='off'] .panel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 32px; position: static; max-height: none; padding: 8px 4px; }
+  .panel, [data-panel='off'] .panel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 32px; align-self: stretch; position: static; max-height: none; padding: 8px 4px; }
   .panel section + section { margin-top: 0; }
   #panelBtn { display: none; }
   body { background: var(--bg); }
@@ -270,27 +270,72 @@ h1 a { display: inline-block; margin-left: 12px; font-weight: 400; font-size: 14
   [data-drawer] .shade { position: fixed; inset: 0; z-index: 30; background: rgba(0, 0, 0, .4); }
   .col { border: 0; }
   .panel h2 em { display: block; }
+  .side nav a { padding: 10px 8px; }
 }
+/* Ukuran sentuh untuk jari */
+@media (max-width: 700px), (pointer: coarse) {
+  .icon-btn { width: 40px; height: 40px; }
+  #bellCount { top: 4px; right: 4px; }
+  .btn { min-height: 38px; padding: 5px 14px; }
+  .range select { min-height: 38px; font-size: 16px; } /* di bawah 16px iPhone memperbesar halaman saat disentuh */
+  .tabs { margin: -6px 0; }
+  .tabs button { min-height: 38px; }
+}
+/* HP */
 @media (max-width: 700px) {
-  html { scroll-padding-top: 100px; }
-  main { gap: 12px; padding: 14px 14px 22px; }
-  .top { flex-wrap: wrap; gap: 0 8px; padding: 8px 14px; }
+  html { scroll-padding-top: 70px; }
+  main { gap: 12px; padding: 12px 14px 24px; }
+
+  /* Bar atas satu baris: menu, nama dengan status di bawahnya, tombol */
+  .top { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 0 8px; min-height: 58px; padding: 8px 10px; }
   .crumb { display: none; }
-  .top-name { display: block; }
-  .recv { order: 9; width: 100%; margin: 2px 0 4px; border-radius: 10px; }
-  .top-btns { margin-left: auto; }
-  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  #sideBtn { grid-row: 1 / 3; }
+  .top-name { display: block; grid-area: 1 / 2; line-height: 1.3; }
+  .mode { grid-area: 1 / 3; justify-self: start; padding: 0 8px; }
+  .recv { grid-area: 2 / 2 / 3 / 4; margin: 0; padding: 0; background: none; color: var(--muted); line-height: 1.4; }
+  .recv.live, .recv.stale { background: none; }
+  .top-btns { grid-area: 1 / 4 / 3 / 5; }
+  .notice a, .notice button { margin-left: 0; }
+
+  .head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 12px; margin-bottom: 10px; }
+  .head .meta { grid-area: 2 / 1; }
+  .head:has(.meta:empty) h1 { grid-area: 1 / 1 / 3 / 2; }
+  .head-act { grid-area: 1 / 2 / 3 / 3; gap: 6px; }
+
+  /* Alat ukur di samping angka, supaya enam kartu muat satu layar */
+  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .card { min-height: 106px; padding: 12px; border-radius: 16px; }
+  .card .val { margin-top: 4px; font-size: 22px; }
+  .card .diff { flex-wrap: wrap; gap: 0 5px; max-width: calc(100% - 68px); margin-top: 0; line-height: 1.3; white-space: normal; }
+  .card .diff span { flex-basis: 100%; }
+  .dial { right: 8px; bottom: 9px; width: 70px; }
+  .dial text { font-size: 15px; }
+
   .row { gap: 12px; }
-  .card { min-height: 0; padding: 14px; }
-  .card .val { margin-top: 6px; }
-  .dial { position: static; display: block; width: 100%; max-width: 112px; margin: 4px auto 0; }
   .r31, .r22 { grid-template-columns: minmax(0, 1fr); }
+  .box { padding: 14px 16px 16px; border-radius: 16px; }
+  .tabs { flex: 1 0 100%; flex-wrap: nowrap; justify-content: space-between; gap: 6px; font-size: 13px; }
   .tabs + .key { flex: 1 0 100%; padding: 0; border: 0; }
+  .chart { height: 220px; }
   .share { grid-template-columns: 120px minmax(0, 1fr); gap: 16px; min-height: 0; }
   .donut { height: 120px; }
-  .chart { height: 220px; }
   .readout { columns: 1; }
-  .panel, [data-panel='off'] .panel { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .ro { padding-bottom: 10px; }
+
+  /* Kolom waktu tetap terlihat saat tabel digeser */
+  .tbl { min-width: 720px; border-collapse: separate; border-spacing: 0; }
+  .tbl th:first-child, .tbl td:first-child { position: sticky; left: 0; background: var(--panel); }
+  .tbl td { padding-top: 9px; padding-bottom: 9px; }
+  .pager { justify-content: space-between; }
+
+  .panel, [data-panel='off'] .panel { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 0; }
+  .panel section { padding: 14px 16px 10px; border-radius: 16px; background: var(--panel); }
+  .panel h2 { font-weight: 600; }
+}
+@media (max-width: 375px) {
+  .card .val { font-size: 20px; }
+  .card .diff { max-width: calc(100% - 58px); }
+  .dial { width: 62px; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

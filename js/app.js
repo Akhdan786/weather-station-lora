@@ -25,7 +25,7 @@
   if (!DEMO && nodeParam && /^[A-Za-z0-9_-]{1,32}$/.test(nodeParam)) cfg.NODE_ID = nodeParam;
   const OTHER_NODE = cfg.NODE_ID !== HOME_NODE;
 
-  const TABLE_PAGE = 20;
+  const TABLE_PAGE = window.matchMedia('(max-width: 700px)').matches ? 10 : 20;
   const RETRY_MS = 30 * 1000;
   const HIDE_MS = 60 * 1000; // tab tidak dilihat selama ini: berhenti memperbarui
   const RANGE_TEXT = { today: 'Hari ini', '24h': '24 jam', '7d': '7 hari' };
@@ -315,7 +315,7 @@
       el.classList.toggle('over', has && (v > p.over || v < p.under));
       el.querySelector('.val').textContent = C.fmt(v, p.d);
       el.querySelector('.diff').innerHTML = p.key === 'rain'
-        ? (C.isNum(today) ? 'Hari ini ' + C.fmt(today, 1) + ' mm' : '')
+        ? (C.isNum(today) ? 'Hari ini ' + C.fmt(today, 1) + '\u00a0mm' : '')
         : trend(state.stale ? null : C.hourChange(rows24, L, p.pick), p.d);
       drawDial(el.querySelector('.dial'), p, v);
     });
@@ -644,6 +644,7 @@
     b.innerHTML = icon(dark ? 'sun' : 'moon');
     b.setAttribute('aria-label', dark ? 'Mode terang' : 'Mode gelap');
     b.title = dark ? 'Mode terang' : 'Mode gelap';
+    document.querySelector('meta[name=theme-color]').content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(); // warna bar browser di HP
   }
   function toggleTheme() {
     const dark = document.documentElement.getAttribute('data-theme') === 'dark';
