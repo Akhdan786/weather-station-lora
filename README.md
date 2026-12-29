@@ -22,6 +22,7 @@ js/source.js                 sumber data Supabase dan simulasi
 js/app.js                    tampilan
 supabase/schema.sql          tabel, izin, RLS, fungsi ringkasan, Realtime
 supabase/functions/ingest/   Edge Function (satu file)
+firmware/                    program Arduino untuk TX dan RX
 docs/API.md                  kontrak API untuk tim firmware
 scripts/test-ingest.*        uji ingest dari PowerShell dan bash
 tests/                       tes otomatis (Node)
@@ -164,6 +165,27 @@ Alat tidak mengirim laporan status, jadi status **disimpulkan dari paket** (`dev
 
 Jika tidak ada paket lebih dari 3 menit, semua komponen menjadi "Tidak ada data". Dari data ini TX mati, RX mati,
 dan Wi-Fi putus tidak bisa dibedakan.
+
+## Program Arduino
+
+Program TX dan RX ada di `firmware/`, satu folder untuk tiap alat.
+
+| Folder | Papan di Arduino IDE |
+|---|---|
+| `Faturahman_TX_R6_4_JamOtomatis` | ESP32S3 Dev Module |
+| `Faturahman_RX_R6_JamOtomatis` | ESP32 Dev Module (DevKit V1) |
+
+1. Pasang paket papan Arduino ESP32 2.0.17 dan pustaka LoRa 0.8.0 (Sandeep Mistry). TX juga memakai
+   DHT sensor library 1.4.6, Adafruit BMP280 2.6.8, Adafruit Unified Sensor 1.1.15, Adafruit BusIO 1.17.0,
+   BH1750 1.3.0, dan RTClib 2.1.4.
+2. Di kedua folder, salin `Private.example.h` menjadi `Private.h`, lalu isi. TX hanya butuh sandi hotspot. RX juga
+   butuh nama dan sandi Wi-Fi serta token perangkat.
+3. Buka berkas `.ino`, pilih papannya, lalu upload.
+
+`Private.h` diabaikan Git karena repositori ini publik. Jangan menaruh sandi atau token di berkas lain.
+
+TX mengirim data tiap 10 detik. Interval (10 sampai 60 detik), kalibrasi hujan, dan jam RTC diatur lewat hotspot
+`Weather-B-TX`. Wi-Fi dan token diatur lewat hotspot `Weather-B-RX`. Halamannya sama-sama di `http://192.168.4.1`.
 
 ## 4. Cara uji
 
